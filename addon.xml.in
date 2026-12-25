@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="video.processing.am9" name="AM9 Motion Interpolation" version="@PROJECT_VERSION@" provider-name="albaintor">
+  <requires>
+    <import addon="kodi.binary.instance.videoprocessor" version="2.0.0"/>
+  </requires>
+  <extension point="kodi.videoprocessor" library_linux="libvideo-processing-am9.so"/>
+  <extension point="kodi.addon.metadata">
+    <summary lang="en_GB">Motion interpolation for Amlogic AM9 in 2D and 3D</summary>
+    <description lang="en_GB">GPU and optional NPU frame interpolation using the experimental native video-processing API. The CoreELEC AM9 host adapter provides decoded frame pairs and controls stereo presentation.</description>
+    <platform>@VP_ADDON_PLATFORM@</platform>
+    <license>GPL-2.0-or-later</license>
+    <source>https://github.com/albaintor/kodi-video-processing-am9</source>
+  </extension>
+</addon>
