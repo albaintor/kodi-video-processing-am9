@@ -19,12 +19,14 @@
 
 namespace
 {
-std::atomic<bool> inferred{false}, consumed{false};
+std::atomic<bool> inferred{false}, consumed{false}, bundled{false}, systemRuntime{false};
 void Log(uint32_t,const char* message)
 {
   std::cout << message << '\n';
   if(std::strstr(message,"ADLA completed="))inferred=true;
   if(std::strstr(message,"ADLA first field rendered"))consumed=true;
+  if(std::strstr(message,"runtime=addon"))bundled=true;
+  if(std::strstr(message,"runtime=system"))systemRuntime=true;
 }
 
 struct Frame
@@ -170,6 +172,7 @@ int main(int argc,char** argv)
     CHECK(api->supports_stream(&stream));
     void* prepare=api->prepare_create(&stream);
     CHECK(prepare);
+    CHECK(std::strcmp(argv[2],"bundled")==0 ? bundled.load():systemRuntime.load());
     KODI_VP_PREPARE_REQUEST prep{};
     prep.pair.current=a.data; prep.pair.future=b.data;
     prep.pair.width=128;prep.pair.height=64;prep.pair.views=2;prep.pair.format=KODI_VP_I420;

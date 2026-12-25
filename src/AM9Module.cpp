@@ -40,6 +40,18 @@ bool Planes(const KODI_VP_PAIR& pair, const KODI_VP_FRAME& frame)
   return true;
 }
 
+std::string ModuleDirectory()
+{
+  Dl_info info{};
+  if(dladdr(reinterpret_cast<const void*>(&ModuleDirectory),&info) && info.dli_fname)
+  {
+    const std::string path=info.dli_fname;
+    const auto slash=path.find_last_of('/');
+    if(slash!=std::string::npos)return path.substr(0,slash);
+  }
+  return {};
+}
+
 void* PrepareCreate(const KODI_VP_STREAM_INFO* stream) noexcept
 {
   if(!SupportsStream(stream) || stream->quality!=4)return nullptr;
@@ -47,26 +59,35 @@ void* PrepareCreate(const KODI_VP_STREAM_INFO* stream) noexcept
   {
     int mode=0;
     const bool device=access("/dev/adla0",R_OK|W_OK)==0;
-    const bool library=access("/usr/lib/librife-adla.so",R_OK)==0;
-    const auto available=[](const char* directory)
+    const bool disabled=access("/storage/.config/am9-disable-adla",F_OK)==0;
+    const auto directory=ModuleDirectory();
+    const auto addonRoot=directory+"/adla";
+    const bool bundled=!directory.empty() &&
+        access((addonRoot+"/librife-adla.so").c_str(),R_OK)==0 &&
+        access((addonRoot+"/libadla.so").c_str(),R_OK)==0 &&
+        access((addonRoot+"/libnnsdk.so").c_str(),R_OK)==0 &&
+        access("/storage/.config/am9-system-adla",F_OK)!=0;
+    const std::string libraryPath=bundled?addonRoot+"/librife-adla.so":"/usr/lib/librife-adla.so";
+    const std::string models=bundled?addonRoot+"/models":"/usr/share/am9/rife";
+    const bool library=access(libraryPath.c_str(),R_OK)==0;
+    const auto available=[&models](const char* subdirectory)
     {
       for(int i=0;i<4;++i)
       {
-        const auto file=std::string("/usr/share/am9/rife/")+directory+"if"+std::to_string(i)+".adla";
+        const auto file=models+"/"+subdirectory+"if"+std::to_string(i)+".adla";
         if(access(file.c_str(),R_OK)!=0)return false;
       }
       return true;
     };
-    const bool disabled=access("/storage/.config/am9-disable-adla",F_OK)==0;
     std::unique_ptr<AM9::Adla> worker;
     if(device && library && !disabled)
     {
       mode=AM9::AdlaMode(stream->views,stream->source_fps,available("ultimate/"),available("hd/"));
-      if(mode || available(""))worker=std::make_unique<AM9::Adla>(mode);
+      if(mode || available(""))worker=std::make_unique<AM9::Adla>(mode,libraryPath,models);
     }
     if(!worker)
       AM9::ModuleLog(KODI_VP_INFO,"AM9 ADLA unavailable deviceRW={} library={} disabled={}",device,library,disabled);
-    AM9::ModuleLog(KODI_VP_INFO,"AM9 RIFE backend={} mode={}",worker?"ADLA + GLES":"GLES",mode);
+    AM9::ModuleLog(KODI_VP_INFO,"AM9 RIFE backend={} mode={} runtime={}",worker?"ADLA + GLES":"GLES",mode,bundled?"addon":"system");
     return worker.release();
   }
   catch(...) { return nullptr; }
@@ -129,18 +150,10 @@ void FieldRelease(void* field) noexcept
 
 std::string ModelPath()
 {
-  Dl_info info{};
-  if(dladdr(reinterpret_cast<const void*>(&ModelPath),&info) && info.dli_fname)
-  {
-    const std::string library=info.dli_fname;
-    const auto slash=library.find_last_of('/');
-    if(slash!=std::string::npos)
-    {
-      const auto path=library.substr(0,slash+1)+"flownet.bin";
-      if(access(path.c_str(),R_OK)==0)return path;
-    }
-  }
-  return "/usr/share/kodi/am9/flownet.bin";
+  const auto directory=ModuleDirectory();
+  const auto path=directory+"/flownet.bin";
+  return !directory.empty() && access(path.c_str(),R_OK)==0?
+      path:"/usr/share/kodi/am9/flownet.bin";
 }
 
 void* RenderCreate() noexcept

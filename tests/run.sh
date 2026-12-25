@@ -23,3 +23,15 @@ EGL_PLATFORM=surfaceless "$build/check" "$build/module.so"
   "$extension/AM9Module.cpp" "$tests/fake-adla-paths.cpp" -o "$build/module-test.so" \
   -Wl,--wrap=access,--wrap=dlopen,-z,defs $VP_LIBS -ldl -pthread
 AM9_FAKE_RUNTIME="$build/fake-adla.so" EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" fake
+
+# Exercise add-on-relative loading using the same fake inference SDK, never
+# the vendor ARM64 library on the desktop host.
+mkdir -p "$build/adla/models/hd" "$build/adla/models/ultimate"
+cp "$build/fake-adla.so" "$build/adla/librife-adla.so"
+touch "$build/adla/libadla.so" "$build/adla/libnnsdk.so"
+for stage in 0 1 2 3; do
+  for profile in "" hd/ ultimate/; do
+    touch "$build/adla/models/${profile}if${stage}.adla"
+  done
+done
+AM9_FAKE_RUNTIME="$build/fake-adla.so" EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" bundled

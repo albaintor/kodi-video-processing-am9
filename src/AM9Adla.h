@@ -89,6 +89,7 @@ class Adla
   const bool exact;
   // Aligned vectors for the midpoint models, in 2D and hardware MVC.
   const bool refine;
+  const std::string runtimeLibrary,modelDirectory;
   std::deque<Job> unaligned;
   std::condition_variable alignReady;
   std::thread alignment;
@@ -148,11 +149,11 @@ class Adla
   }
   void Work()
   {
-    void* lib=dlopen("/usr/lib/librife-adla.so",RTLD_NOW|RTLD_LOCAL);
+    void* lib=dlopen(runtimeLibrary.c_str(),RTLD_NOW|RTLD_LOCAL);
     auto create=lib?reinterpret_cast<void*(*)(const char*,int)>(dlsym(lib,"am9_create_v2")):nullptr;
     auto infer=lib?reinterpret_cast<int(*)(void*,const float*,float*,float)>(dlsym(lib,"am9_infer_at")):nullptr;
     auto destroy=lib?reinterpret_cast<void(*)(void*)>(dlsym(lib,"am9_destroy")):nullptr;
-    void* ctx=create && infer && destroy?create("/usr/share/am9/rife",W):nullptr;
+    void* ctx=create && infer && destroy?create(modelDirectory.c_str(),W):nullptr;
     if(!ctx)
     {
       healthy=false;
@@ -221,8 +222,10 @@ class Adla
     dlclose(lib);
   }
 public:
-  explicit Adla(int mode):W(mode==4?256:mode>=2?192:128),H(W/2),exact(mode==1 || mode==2),
-    refine(!exact && W>=192 && access("/storage/.config/am9-no-align",F_OK)!=0)
+  explicit Adla(int mode,std::string library,std::string models)
+    : W(mode==4?256:mode>=2?192:128),H(W/2),exact(mode==1 || mode==2),
+      refine(!exact && W>=192 && access("/storage/.config/am9-no-align",F_OK)!=0),
+      runtimeLibrary(std::move(library)),modelDirectory(std::move(models))
   {
     if(refine)alignment=std::thread(&Adla::AlignWork,this);
     worker=std::thread(&Adla::Work,this);

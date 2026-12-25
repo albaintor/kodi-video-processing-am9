@@ -28,9 +28,15 @@ It cannot turn a duplicated base-eye fallback into true stereo.
 
 The add-on can be rebuilt and versioned without recompiling Kodi as long as
 the ABI is compatible. It requires the host's GE2D/MVC capture adapter for
-AM9. It does not redistribute the proprietary Amlogic runtime. NPU inference
-requires a compatible runtime, device driver and models installed separately.
-The optional MIT GPU model is packaged with its license.
+AM9. The default source build does not bundle proprietary binaries. The CoreELEC
+test package can opt in to bundling the identical ADLA SDK, wrapper and RIFE
+models from its pinned runtime build directory (`VP_ADLA_ROOT`). The
+Amlogic NPU driver remains a system dependency. The module prefers bundled
+runtime/models when present and retains the current system paths otherwise.
+For A/B tests against the old system implementation, create
+`/storage/.config/am9-system-adla` and reopen playback.
+The GPU and NPU model licenses are included; the SDK's redistribution rights
+are still unresolved, so do not distribute the test ZIP without permission.
 
 ## Build standalone
 
