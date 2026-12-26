@@ -1,0 +1,66 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_gb\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "#30000"
+msgid "Test"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Processing"
+msgstr ""
+
+msgctxt "#30002"
+msgid "None, Kodi shows the source"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Copy"
+msgstr ""
+
+msgctxt "#30004"
+msgid "Interpolation, by blending"
+msgstr ""
+
+msgctxt "#30005"
+msgid "Upscaling to the display"
+msgstr ""
+
+msgctxt "#30006"
+msgid "HDR to SDR tone mapping"
+msgstr ""
+
+msgctxt "#30007"
+msgid "Output rate"
+msgstr ""
+
+msgctxt "#30008"
+msgid "Twice the source"
+msgstr ""
+
+msgctxt "#30009"
+msgid "60 Hz"
+msgstr ""
+
+msgctxt "#30010"
+msgid "Taken into account when the next video starts."
+msgstr ""
+
+msgctxt "#30011"
+msgid "Process the left half only"
+msgstr ""
+
+msgctxt "#30012"
+msgid "The right half keeps the source, to compare."
+msgstr ""
+
+msgctxt "#30013"
+msgid "Show the test marks"
+msgstr ""
+
+msgctxt "#30014"
+msgid "A line that moves with every output picture, and a square: green when the picture is made from two source pictures, blue from one."
+msgstr ""

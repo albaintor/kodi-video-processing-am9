@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Test add-on for the video processor interface of Kodi. It shows that the
+ * pictures arrive, in memory and as textures, and that size, rate and color of
+ * the output are taken into account. It is not meant to look good.
+ */
+#include "graphics.h"
+
+#include <kodi/General.h>
+#include <kodi/addon-instance/VideoProcessor.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+namespace
+{
+double Milliseconds()
+{
+  using namespace std::chrono;
+  return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
+class ATTR_DLL_LOCAL CProcessor : public kodi::addon::CInstanceVideoProcessor
+{
+public:
+  using CInstanceVideoProcessor::CInstanceVideoProcessor;
+
+  bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
+  {
+    const VIDEO_PROCESSOR_COLOR& color = stream.color;
+    kodi::Log(ADDON_LOG_INFO,
+              "source %ux%u, %u bit %s, %.3f fps, 3D %d, matrix %d, range %d, primaries %d, "
+              "transfer %d, %.0f cd/m2, MaxCLL %u; display %ux%u at %.3f Hz, HDR %s",
+              stream.width, stream.height, stream.bit_depth,
+              stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR ? "planar" : "semi-planar", stream.fps,
+              stream.stereo, color.space, color.range, color.primaries, color.transfer,
+              color.max_luminance, color.max_cll, stream.display.width, stream.display.height,
+              stream.display.fps, stream.display.hdr ? "yes" : "no");
+#if defined(_WIN32)
+    if (stream.graphics != VIDEO_PROCESSOR_GRAPHICS_D3D11)
+#else
+    if (stream.graphics != VIDEO_PROCESSOR_GRAPHICS_GLES)
+#endif
+    {
+      kodi::Log(ADDON_LOG_ERROR, "graphics system %d is not supported", stream.graphics);
+      return false;
+    }
+
+    m_stream = stream;
+    m_mode = kodi::addon::GetSettingInt("mode", INTERPOLATION);
+    m_marker = kodi::addon::GetSettingBoolean("marker", true);
+    m_split = kodi::addon::GetSettingBoolean("split", false);
+    m_hlg = color.transfer == INPUTSTREAM_COLORTRC_ARIB_STD_B67;
+
+    if (m_mode == INTERPOLATION && stream.fps > 0.0)
+    {
+      const bool ntsc = std::fabs(stream.fps * 1.001 - std::round(stream.fps * 1.001)) < 0.002;
+      output.fps = kodi::addon::GetSettingInt("rate", 0) == 0 ? 2.0 * stream.fps
+                                                              : (ntsc ? 60000.0 / 1001.0 : 60.0);
+    }
+    if (m_mode == UPSCALING && stream.display.width > stream.width &&
+        stream.display.height > stream.height)
+    {
+      const double factor = std::min(double(stream.display.width) / stream.width,
+                                     double(stream.display.height) / stream.height);
+      output.width = unsigned(stream.width * factor) & ~1u;
+      output.height = unsigned(stream.height * factor) & ~1u;
+    }
+    if (m_mode == TONE_MAPPING)
+    {
+      if (color.transfer != INPUTSTREAM_COLORTRC_SMPTE2084 && !m_hlg)
+      {
+        kodi::Log(ADDON_LOG_INFO, "tone mapping: the source is not HDR, copied instead");
+        m_mode = COPY;
+      }
+      else
+      {
+        output.color.space = INPUTSTREAM_COLORSPACE_BT709;
+        output.color.primaries = INPUTSTREAM_COLORPRIMARY_BT709;
+        output.color.transfer = INPUTSTREAM_COLORTRC_BT709;
+        output.color.max_luminance = output.color.min_luminance = 0.0f;
+        output.color.max_cll = output.color.max_fall = 0;
+      }
+    }
+    m_output = output;
+    kodi::Log(ADDON_LOG_INFO, "mode %d, output %ux%u, %.3f fps, transfer %d", m_mode, output.width,
+              output.height, output.fps, output.color.transfer);
+    return true;
+  }
+
+  void Reset() override
+  {
+    kodi::Log(ADDON_LOG_INFO, "reset");
+    m_restart = true;
+  }
+
+  void Submit(const VIDEO_PROCESSOR_PICTURE& picture) override
+  {
+    // Read a few values to be sure that the memory is there
+    const auto& luma = picture.planes[0];
+    unsigned long sum = 0;
+    if (luma.data)
+      for (unsigned int i = 0; i < 64; ++i)
+        sum += luma.data[size_t(luma.stride) * (m_stream.height * i / 64) + luma.stride / 128 * i +
+                         (m_stream.bit_depth > 8 ? 1 : 0)];
+    if (!m_submitted++)
+      kodi::Log(ADDON_LOG_INFO, "first picture in memory: CPU %s, stride %d, DMA-BUF %s, modifier %llx",
+                luma.data ? "yes" : "no", luma.stride, luma.dma_fd >= 0 ? "yes" : "no",
+                static_cast<unsigned long long>(luma.dma_modifier));
+    m_sum += sum;
+  }
+
+  bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
+              const VIDEO_PROCESSOR_TEXTURES* next,
+              double position,
+              uintptr_t* output) override
+  {
+    const double start = Milliseconds();
+    const bool rendered = m_mode != ORIGINAL && Draw(current, next, position, output);
+    Report(current, next, position, Milliseconds() - start);
+    return rendered;
+  }
+
+  void ReleaseGraphics() override
+  {
+    kodi::Log(ADDON_LOG_INFO, "release graphics");
+    m_graphics.reset();
+    m_failed = false;
+  }
+
+private:
+  bool Draw(const VIDEO_PROCESSOR_TEXTURES& current,
+            const VIDEO_PROCESSOR_TEXTURES* next,
+            double position,
+            uintptr_t* output)
+  {
+    if (!m_graphics && !m_failed)
+    {
+      m_graphics = CreateGraphics(m_stream, m_output);
+      m_failed = !m_graphics;
+      m_restart = true;
+    }
+    if (!m_graphics)
+      return false;
+
+    Parameters p;
+    p.scale = current.scale;
+    p.position = float(position);
+    p.paired = next ? 1.0f : 0.0f;
+    p.semiPlanar = m_stream.layout == VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR ? 1.0f : 0.0f;
+    p.mode = float(m_mode);
+    p.hlg = m_hlg ? 1.0f : 0.0f;
+    p.split = m_split ? 1.0f : 0.0f;
+    p.restart = m_restart.exchange(false) ? 1.0f : 0.0f;
+    p.texel[0] = 1.0f / m_stream.width;
+    p.texel[1] = 1.0f / m_stream.height;
+
+    const float unit = float(1 << (m_stream.bit_depth - 8)) / float((1 << m_stream.bit_depth) - 1);
+    const bool full = m_stream.color.range == INPUTSTREAM_COLORRANGE_FULLRANGE;
+    p.range[0] = full ? 0.0f : 16 * unit;
+    p.range[1] = full ? 1.0f : 219 * unit;
+    p.range[2] = full ? 1.0f : 224 * unit;
+
+    // One crossing takes two seconds
+    const double time = current.pts + (next ? position * (next->pts - current.pts) : 0.0);
+    if (m_marker)
+      p.marker = float(std::fmod(std::fabs(time), 2e6) / 2e6);
+
+    return m_graphics->Draw(current, next ? *next : current, p, output);
+  }
+
+  // One line every five seconds
+  void Report(const VIDEO_PROCESSOR_TEXTURES& current,
+              const VIDEO_PROCESSOR_TEXTURES* next,
+              double position,
+              double duration)
+  {
+    if (!m_rendered)
+      kodi::Log(ADDON_LOG_INFO, "first picture rendered: id %llu, next %s, position %.2f, scale %.3f",
+                static_cast<unsigned long long>(current.id), next ? "yes" : "no", position, current.scale);
+    ++m_rendered;
+    m_unpaired += next ? 0 : 1;
+    m_duration += duration;
+    m_longest = std::max(m_longest, duration);
+    if (current.id < m_lastId)
+      ++m_backwards;
+    m_lastId = current.id;
+
+    const double now = Milliseconds();
+    if (m_since == 0.0)
+      m_since = now;
+    if (now - m_since < 5000.0)
+      return;
+    const double seconds = (now - m_since) / 1000.0;
+    const unsigned long submitted = m_submitted;
+    kodi::Log(ADDON_LOG_INFO,
+              "%.1f outputs/s (expected %.1f), %.1f sources/s, single %lu, out of order %lu, "
+              "CPU %.2f ms (max %.2f), luma sum %lu",
+              (m_rendered - m_renderedBefore) / seconds, m_output.fps,
+              (submitted - m_submittedBefore) / seconds, m_unpaired, m_backwards,
+              m_duration / double(m_rendered - m_renderedBefore), m_longest, m_sum.load());
+    m_renderedBefore = m_rendered;
+    m_submittedBefore = submitted;
+    m_unpaired = 0;
+    m_duration = m_longest = 0.0;
+    m_since = now;
+  }
+
+  VIDEO_PROCESSOR_STREAM m_stream{};
+  VIDEO_PROCESSOR_OUTPUT m_output{};
+  int m_mode{COPY};
+  bool m_marker{true}, m_split{false}, m_hlg{false};
+
+  std::unique_ptr<IGraphics> m_graphics;
+  bool m_failed{false};
+  std::atomic<bool> m_restart{true};
+
+  std::atomic<unsigned long> m_submitted{0}, m_sum{0};
+  unsigned long m_rendered{0}, m_renderedBefore{0}, m_submittedBefore{0};
+  unsigned long m_unpaired{0}, m_backwards{0};
+  uint64_t m_lastId{0};
+  double m_duration{0.0}, m_longest{0.0}, m_since{0.0};
+};
+
+class ATTR_DLL_LOCAL CTestAddon : public kodi::addon::CAddonBase
+{
+public:
+  ADDON_STATUS CreateInstance(const kodi::addon::IInstanceInfo& instance,
+                              KODI_ADDON_INSTANCE_HDL& hdl) override
+  {
+    if (!instance.IsType(ADDON_INSTANCE_VIDEOPROCESSOR))
+      return ADDON_STATUS_NOT_IMPLEMENTED;
+    hdl = new CProcessor(instance);
+    return ADDON_STATUS_OK;
+  }
+};
+
+ADDONCREATOR(CTestAddon)

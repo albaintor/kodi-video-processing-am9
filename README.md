@@ -1,9 +1,25 @@
 # AM9 video processing add-on for Kodi
 
-Independent native GPU/NPU MEMC add-on for the experimental
-[CoreELEC Kodi video processor API](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean).
-ABI 3 add-on version 0.2.1 is a separate test candidate, not compatible with
-the previous ABI 2 host/package.
+GPU/NPU motion interpolation (MEMC) for the Amlogic AM9 as a binary add-on.
+
+It is built for one of two interfaces, with the same engine and settings:
+
+| Interface | Host | Pictures |
+|---|---|---|
+| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D and full or half side by side, 8 bit up to 1080p |
+| ABI 3, of the first AM9 images | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean) | the same, top and bottom, and MVC |
+
+Pass `-DVP_KODI_DEVKIT=<directory of kodi/addon-instance/VideoProcessor.h>` to
+CMake for the first one (`src/AM9Kodi.cpp`). The host of the first one also
+gives 10 bit, HDR and 4K pictures, which the engine does not process yet: they
+are shown as without the add-on. The two builds have the same add-on id, and
+each installs only on its own host.
+
+`test-addon/` is a small add-on for the first interface without the engine, to
+see whether the pictures of a stream arrive: copy, blended interpolation,
+upscaling and tone mapping, in any format.
+
+The rest of this page is about the engine and the ABI 3.
 
 Kodi retains buffer ownership, hardware capture, source timestamps, A/V sync,
 presentation cadence and stereo GUI/subtitles. The extension supplies its

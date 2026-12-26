@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
-project(video_processing_am9 VERSION 0.2.1 LANGUAGES C CXX)
+project(video_processing_am9 VERSION 0.3.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CheckCXXCompilerFlag)
 # A GNU unique symbol pins the library in the process: dlclose() keeps it and
@@ -25,9 +25,29 @@ set(VP_GPU_MODEL_LICENSE "" CACHE FILEPATH "License accompanying the model")
 if(VP_GPU_MODEL AND (NOT EXISTS "${VP_GPU_MODEL}" OR NOT EXISTS "${VP_GPU_MODEL_LICENSE}"))
   message(FATAL_ERROR "A supplied GPU model must include its license")
 endif()
-configure_file(addon.xml.in addon.xml @ONLY)
 
+# With the headers of a Kodi that has the video processor interface, the add-on
+# is built for it. Otherwise for the ABI 3 of the first AM9 images.
+set(VP_KODI_DEVKIT "" CACHE PATH "Directory of kodi/addon-instance/VideoProcessor.h")
 add_library(video-processing-am9 SHARED src/AM9Module.cpp)
+if(VP_KODI_DEVKIT)
+  if(NOT EXISTS "${VP_KODI_DEVKIT}/kodi/addon-instance/VideoProcessor.h")
+    message(FATAL_ERROR "No kodi/addon-instance/VideoProcessor.h in ${VP_KODI_DEVKIT}")
+  endif()
+  target_sources(video-processing-am9 PRIVATE src/AM9Kodi.cpp)
+  target_include_directories(video-processing-am9 PRIVATE "${VP_KODI_DEVKIT}")
+  foreach(interface GLOBAL_VERSION_MAIN GLOBAL_VERSION_GENERAL INSTANCE_VERSION_VIDEOPROCESSOR)
+    file(STRINGS "${VP_KODI_DEVKIT}/kodi/versions.h" line REGEX "#define ADDON_${interface} ")
+    string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" version "${line}")
+    string(REGEX REPLACE "(GLOBAL|INSTANCE)_VERSION_(.*)" "\\1.\\2" name "${interface}")
+    string(TOLOWER "${name}" name)
+    string(APPEND VP_IMPORTS "    <import addon=\"kodi.binary.${name}\" version=\"${version}\"/>\n")
+  endforeach()
+  add_subdirectory(test-addon)
+else()
+  set(VP_IMPORTS "    <import addon=\"kodi.binary.instance.videoprocessor\" version=\"3.0.0\"/>\n")
+endif()
+configure_file(addon.xml.in addon.xml @ONLY)
 set_target_properties(video-processing-am9 PROPERTIES
   CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)

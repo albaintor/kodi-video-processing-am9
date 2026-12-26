@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="videoprocessor.test" version="0.1.0" name="Video processor test" provider-name="albaintor">
+  <requires>
+@VP_IMPORTS@  </requires>
+  <extension point="kodi.videoprocessor" library_linux="videoprocessor.test.so"/>
+  <extension point="kodi.addon.metadata">
+    <platform>@VP_ADDON_PLATFORM@</platform>
+    <license>GPL-2.0-or-later</license>
+    <summary lang="en_GB">Tests the video processor interface of Kodi</summary>
+    <summary lang="fr_FR">Teste l'interface de traitement vidéo de Kodi</summary>
+    <description lang="en_GB">Shows that decoded pictures reach an add-on and that Kodi shows what it renders: blended interpolation, upscaling and HDR tone mapping.</description>
+    <description lang="fr_FR">Montre que les images décodées arrivent à une extension et que Kodi affiche ce qu'elle produit : interpolation par fondu, upscaling et tone mapping HDR.</description>
+  </extension>
+</addon>
