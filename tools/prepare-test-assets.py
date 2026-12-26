@@ -6,6 +6,7 @@ Amlogic redistribution terms are pending. This is a local development
 recipe; do not redistribute its resulting vendor-runtime ZIP without rights.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import shutil
@@ -55,6 +56,17 @@ def fetch(target, url, expected):
         finally:
             temporary.unlink(missing_ok=True)
 
+@contextmanager
+def open_compressed_tar(compressed, program):
+    # CoreELEC's host Python may be built without lzma or zlib. Both xz
+    # and gzip are already required host tools; no Python modules or
+    # additional CoreELEC packages are needed for these local test assets.
+    with tempfile.TemporaryFile() as raw:
+        subprocess.run([program, "-dc"], stdin=compressed, stdout=raw, check=True)
+        raw.seek(0)
+        with tarfile.open(fileobj=raw, mode="r:") as archive:
+            yield archive
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -73,13 +85,13 @@ def main():
         subprocess.run(["ar", "p", str(root / "libadla.deb"), "data.tar.xz"],
                        stdout=raw, check=True)
         raw.seek(0)
-        with tarfile.open(fileobj=raw, mode="r:xz") as archive:
+        with open_compressed_tar(raw, "xz") as archive:
             wanted = ("usr/include/nn_sdk.h", "usr/lib/aarch64-linux-gnu/libadla.so",
                       "usr/lib/aarch64-linux-gnu/libnnsdk.so")
             for name in wanted:
                 member = next(m for m in archive.getmembers() if m.name.lstrip("./") == name)
                 source = archive.extractfile(member)
-                if source is None:
+                if not member.isfile() or source is None:
                     raise ValueError(f"Missing regular file: {name}")
                 target = adla / name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +103,8 @@ def main():
     fetch(root / "edge264.tar.gz", *EDGE)
     edge = root / "edge264"
     edge.mkdir(exist_ok=True)
-    with tarfile.open(root / "edge264.tar.gz") as archive:
+    with (root / "edge264.tar.gz").open("rb") as compressed, \
+            open_compressed_tar(compressed, "gzip") as archive:
         for member in archive.getmembers():
             _, _, name = member.name.partition("/")
             # Only the pinned decoder's source/header/license are needed.
