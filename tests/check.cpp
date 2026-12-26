@@ -162,7 +162,32 @@ int main(int argc,char** argv)
   CHECK(api->supports_stream(&fast));
   auto unsupported=fast; unsupported.format=99;
   CHECK(!api->supports_stream(&unsupported));
-  CHECK(!api->prepare_create(&fast));
+  KODI_VP_CONFIGURATION cfg{};
+  const KODI_VP_SETTINGS off{nullptr,[](void*,const char*,int32_t fallback){return fallback;}};
+  CHECK(!api->configure(&fast,&off,&cfg));
+  const KODI_VP_SETTINGS enabled{nullptr,[](void*,const char* key,int32_t fallback) -> int32_t {
+    return std::strcmp(key,"memc2d")==0?3:std::strcmp(key,"memc3d")==0?4:
+           std::strcmp(key,"cadence")==0?2:fallback;
+  }};
+  CHECK(api->configure(&fast,&enabled,&cfg) && cfg.quality==3 && std::abs(cfg.preferred_fps-60000./1001)<.01);
+  auto stereoSettings=fast;stereoSettings.views=2;stereoSettings.layout=KODI_VP_LAYOUT_SBS;
+  CHECK(api->configure(&stereoSettings,&enabled,&cfg) && cfg.quality==4 &&
+        std::abs(cfg.preferred_fps-47.952)<.01 && cfg.repeat_fallback && !cfg.notify_fallback);
+  CHECK(!api->configure(&unsupported,&enabled,&cfg));
+  void* fastPrep=api->prepare_create(&fast);
+  CHECK(fastPrep && !api->prepare_async(fastPrep));
+  auto pair=request.pair;
+  pair.current=monoA.data;pair.future=monoB.data;pair.quality=1;
+  CHECK(!api->prepare_reuses(fastPrep,monoA.data.serial,1));
+  CHECK(!api->prepare_cut(fastPrep,&pair));
+  CHECK(api->prepare_reuses(fastPrep,monoB.data.serial,1));
+  Frame bright(5,64,64,240,240,1);
+  pair.current=monoB.data;pair.future=bright.data;
+  CHECK(api->prepare_cut(fastPrep,&pair));
+  CHECK(api->prepare_reuses(fastPrep,bright.data.serial,1));
+  api->prepare_reset(fastPrep);
+  CHECK(!api->prepare_reuses(fastPrep,bright.data.serial,1));
+  api->prepare_destroy(fastPrep);
 
   if(argc==3)
   {
@@ -171,7 +196,7 @@ int main(int argc,char** argv)
     const KODI_VP_STREAM_INFO stream{4,2,23.976,KODI_VP_I420,128,64,KODI_VP_LAYOUT_SBS,59.94};
     CHECK(api->supports_stream(&stream));
     void* prepare=api->prepare_create(&stream);
-    CHECK(prepare);
+    CHECK(prepare && api->prepare_async(prepare));
     CHECK(std::strcmp(argv[2],"bundled")==0 ? bundled.load():systemRuntime.load());
     KODI_VP_PREPARE_REQUEST prep{};
     prep.pair.current=a.data; prep.pair.future=b.data;
@@ -180,6 +205,7 @@ int main(int argc,char** argv)
     prep.pair.quality=4;prep.pair.flags=KODI_VP_DISPLAY_CLOCKED;
     prep.start_pts_us=0;prep.end_pts_us=41708;prep.next_pts_us=16683;prep.interval_us=16683;
     KODI_VP_FIELD fields[KODI_VP_MAX_FIELDS]{};
+    CHECK(!api->prepare_cut(prepare,&prep.pair));
     CHECK(api->prepare_submit(prepare,&prep,fields)==1 && fields[0].handle && !fields[0].exact);
     CHECK(api->prepare_reuses(prepare,b.data.serial,2));
     for(unsigned i=0;i<200 && !inferred;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));

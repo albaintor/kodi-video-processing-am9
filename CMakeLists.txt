@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
-project(video_processing_am9 VERSION 0.1.0 LANGUAGES CXX)
+project(video_processing_am9 VERSION 0.2.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 find_package(fmt CONFIG REQUIRED)
 find_package(Threads REQUIRED)
@@ -25,6 +25,14 @@ set_target_properties(video-processing-am9 PROPERTIES
   CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
 target_include_directories(video-processing-am9 PRIVATE include ${VP_GLES_INCLUDE} ${VP_EGL_INCLUDE})
+# Optional pinned edge264 MVC decoder, built only into the extension.
+set(VP_MVC_ROOT "" CACHE PATH "Optional edge264-mvc source directory")
+if(VP_MVC_ROOT)
+  target_sources(video-processing-am9 PRIVATE "${VP_MVC_ROOT}/src/edge264mvc.c")
+  target_include_directories(video-processing-am9 PRIVATE "${VP_MVC_ROOT}")
+  set_source_files_properties("${VP_MVC_ROOT}/src/edge264mvc.c" PROPERTIES
+    COMPILE_OPTIONS "-std=gnu11;-fwrapv;-flax-vector-conversions;-Wno-override-init;-Wno-error=sign-compare")
+endif()
 target_link_libraries(video-processing-am9 PRIVATE
   ${VP_GLES_LIBRARY} ${VP_EGL_LIBRARY} fmt::fmt-header-only
   Threads::Threads ${CMAKE_DL_LIBS})
@@ -55,6 +63,10 @@ endif()
 set(VP_ZIP_DIR "${CMAKE_CURRENT_BINARY_DIR}/video.processing.am9")
 set(VP_MODEL_COMMANDS)
 set(VP_ADLA_COMMANDS)
+set(VP_MVC_COMMANDS)
+if(VP_MVC_ROOT)
+  list(APPEND VP_MVC_COMMANDS COMMAND ${CMAKE_COMMAND} -E copy "${VP_MVC_ROOT}/LICENSE_BSD.txt" "${VP_ZIP_DIR}/LICENSE.mvc")
+endif()
 set(VP_ZIP_DEPENDS video-processing-am9)
 if(VP_GPU_MODEL)
   list(APPEND VP_MODEL_COMMANDS
@@ -87,6 +99,8 @@ add_custom_target(video-processing-am9-zip
   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_BINARY_DIR}/addon.xml" "${VP_ZIP_DIR}/addon.xml"
   COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${VP_ZIP_DIR}/LICENSE"
   ${VP_MODEL_COMMANDS}
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/resources" "${VP_ZIP_DIR}/resources"
+  ${VP_MVC_COMMANDS}
   ${VP_ADLA_COMMANDS}
   COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/video.processing.am9-${PROJECT_VERSION}-${VP_ADDON_PLATFORM}.zip" --format=zip video.processing.am9
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"

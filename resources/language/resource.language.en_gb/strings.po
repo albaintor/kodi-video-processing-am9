@@ -1,0 +1,52 @@
+msgid ""
+msgstr ""
+"Language: en_GB\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "#30000"
+msgid "Motion interpolation"
+msgstr ""
+
+msgctxt "#30001"
+msgid "MEMC 2D"
+msgstr ""
+
+msgctxt "#30002"
+msgid "MEMC 3D"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Off"
+msgstr ""
+
+msgctxt "#30004"
+msgid "Fast"
+msgstr ""
+
+msgctxt "#30005"
+msgid "Balanced"
+msgstr ""
+
+msgctxt "#30006"
+msgid "Detail"
+msgstr ""
+
+msgctxt "#30007"
+msgid "Ultimate (RIFE)"
+msgstr ""
+
+msgctxt "#30008"
+msgid "MEMC output frame rate"
+msgstr ""
+
+msgctxt "#30009"
+msgid "60 fps (59.94 for fractional sources)"
+msgstr ""
+
+msgctxt "#30010"
+msgid "Double source frame rate (2x)"
+msgstr ""
+
+msgctxt "#30011"
+msgid "Automatic (2x for 3D, 60 fps for 2D)"
+msgstr ""

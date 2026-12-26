@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <addon id="video.processing.am9" name="AM9 Motion Interpolation" version="@PROJECT_VERSION@" provider-name="albaintor">
   <requires>
-    <import addon="kodi.binary.instance.videoprocessor" version="2.0.0"/>
+    <import addon="kodi.binary.instance.videoprocessor" version="3.0.0"/>
   </requires>
   <extension point="kodi.videoprocessor" library_linux="libvideo-processing-am9.so"/>
   <extension point="kodi.addon.metadata">

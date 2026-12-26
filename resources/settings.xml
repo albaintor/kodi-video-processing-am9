@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <category label="30000">
+    <setting id="memc2d" type="enum" label="30001" lvalues="30003|30004|30005|30006|30007" default="0"/>
+    <setting id="memc3d" type="enum" label="30002" lvalues="30003|30004|30005|30006|30007" default="0"/>
+    <setting id="cadence" type="enum" label="30008" lvalues="30009|30010|30011" default="0"/>
+  </category>
+</settings>

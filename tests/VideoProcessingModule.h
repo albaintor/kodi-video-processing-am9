@@ -29,8 +29,8 @@ public:
     auto query = reinterpret_cast<KODI_VP_QUERY>(dlsym(m_handle, KODI_VP_QUERY_SYMBOL));
     const auto* api = query ? query(&host) : nullptr;
     if (api && api->version == KODI_VP_ABI_VERSION && api->size >= sizeof(KODI_VP_API) &&
-        api->name && api->supports_stream && api->prepare_create && api->prepare_destroy && api->prepare_reuses &&
-        api->prepare_submit && api->field_release && api->render_create &&
+        api->name && api->configure && api->supports_stream && api->prepare_create && api->prepare_destroy && api->prepare_reuses &&
+        api->prepare_reset && api->prepare_async && api->prepare_cut && api->prepare_submit && api->field_release && api->render_create &&
         api->render_clear && api->render_destroy && api->render)
     {
       m_api = api;

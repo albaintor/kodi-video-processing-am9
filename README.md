@@ -1,60 +1,60 @@
 # AM9 video processing add-on for Kodi
 
 Independent native GPU/NPU MEMC add-on for the experimental
-[CoreELEC Kodi video processor API](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api).
-The host and add-on have separate sources, releases and builds. API 2 is the
-first prototype integrated with Kodi's add-on manager.
+[CoreELEC Kodi video processor API](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean).
+ABI 3 add-on version 0.2.0 is a separate test candidate, not compatible with
+the previous ABI 2 host/package.
 
-Kodi retains capture, source-pair timing, A/V sync, stereo GUI/subtitles and
-HDMI composition. The module receives normalized I420 pairs (mono or two
-horizontal views) and handles the interpolation engine, RIFE, optional ADLA
-worker and motion alignment. It passes only buffer descriptors and texture
-names across the ABI; no extra full-frame copies are introduced by it.
-It cannot turn a duplicated base-eye fallback into true stereo.
+Kodi retains buffer ownership, hardware capture, source timestamps, A/V sync,
+presentation cadence and stereo GUI/subtitles. The extension supplies its
+own quality/rate settings, scene detection, motion inference and GPU rendering,
+compressed-packet classification and adaptive skip policy, and optional
+edge264-MVC software decoding. The host passes borrowed descriptors and
+textures, not full-frame copies, across the ABI. Its hardware capture and
+HDMI state machines remain essential for the AM9.
 
 ## Install on the AM9
 
-1. Build the experimental host in the CoreELEC integration branch
-   [am9-video-processing-test](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test).
-2. Build the add-on package independently for the target device (see the
-   integration branch's build instructions).
-3. In Kodi, enable unknown sources if necessary, open Add-ons > Install from
-   zip file, and select the target platform ZIP. The archive has an
-   `addon.xml` declaring `kodi.videoprocessor` and ABI dependency 2.0.0.
-4. In Settings > Player > Videos, select the enabled processor if more than
-   one is installed. Use the existing 2D/3D quality and cadence settings.
-   Disable both quality settings for unmodified playback. Restart Kodi after
-   updating a loaded binary; uninstall/update when playback is stopped.
+1. Build the [ABI 3 integration test image](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean).
+2. Build the add-on ZIP separately using the image's cross toolchain:
+   see [the build guide](https://github.com/albaintor/CoreELEC/blob/am9-video-processing-test-lean/tools/am9/video-processing.md).
+3. Enable unknown sources if needed and install the ARM64 ZIP using Kodi's
+   Add-ons > Install from zip file.
+4. Open the **AM9 Motion Interpolation** add-on's Configure dialog. Select
+   MEMC 2D, MEMC 3D and MEMC output frame rate (same choices as ABI 2).
+   Both quality settings default to Off. Stop/reopen playback after changes.
+   Select the video processor in Settings > Player > Videos if several
+   compatible processors are enabled.
 
-The add-on can be rebuilt and versioned without recompiling Kodi as long as
-the ABI is compatible. It requires the host's GE2D/MVC capture adapter for
-AM9. The default source build does not bundle proprietary binaries. The CoreELEC
-test package can opt in to bundling the identical ADLA SDK, wrapper and RIFE
-models from its pinned runtime build directory (`VP_ADLA_ROOT`). The
-Amlogic NPU driver remains a system dependency. The module prefers bundled
-runtime/models when present and retains the current system paths otherwise.
-For A/B tests against the old system implementation, create
-`/storage/.config/am9-system-adla` and reopen playback.
-The GPU and NPU model licenses are included; the SDK's redistribution rights
-are still unresolved, so do not distribute the test ZIP without permission.
+The OS image only provides the NPU kernel driver and capture transport. The
+test ZIP contains the RIFE GPU model, identical pinned ADLA runtime/model
+inputs and optional software MVC decoder. The previous ABI 2 image and ZIP
+remain available as a reference. The ABI 3 image no longer includes a system
+ADLA runtime or RIFE models; remove any system-runtime override marker
+`/storage/.config/am9-system-adla` before testing the bundled runtime.
 
 ## Build standalone
 
-Requires a C++17 compiler, CMake, fmt, GLES 3 and EGL development files.
-For the AM9 use the CoreELEC target toolchain and pass the licensed RIFE model.
+Requires a C/C++17 compiler, CMake, fmt, GLES 3 and EGL development files.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target video-processing-am9-zip
 ```
 
-The versioned ZIP contains the module and manifest. On a desktop host the
-binary is not compatible with an ARM64 CoreELEC device. The shipped
-`include/VideoProcessingAPI.h` is the frozen ABI 2 public SDK header from the
-host; source builds need no Kodi checkout. The API is experimental.
+For the local ARM64 test package, run `python3 tools/prepare-test-assets.py
+/path/to/assets` and supply the resulting GPU model/license, ADLA root and
+edge264 source to CMake using `VP_GPU_MODEL`, `VP_GPU_MODEL_LICENSE`,
+`VP_ADLA_ROOT` and `VP_MVC_ROOT`. The assets script downloads exact
+hash-verified inputs previously used by the ABI 2 image. It does not install
+the vendor SDK into the host. The precompiled ADLA model source remains pinned
+to the earlier test branch until redistribution rights are clarified; do not
+redistribute a vendor-runtime ZIP without permission.
 
-Run `tests/run.sh` for actual GLES 2D/stereo rendering, ABI version checks,
-module lifetime, invalid stream fallback and simulated asynchronous NPU
-inference with distinct-eye reconstruction. The fake SDK is test-only.
-Physical DMA-BUF import, NPU throughput, HDMI cadence and the patched Kodi UI
-must still be tested on the actual device.
+`tests/run.sh` exercises EGL/GLES rendering, ABI checks, settings,
+scene detection, buffer lifetime and simulated asynchronous ADLA inference.
+For the pinned edge264 source checkout, set `VP_MVC_ROOT` to also run the
+32-pair distinct-eye/reversal and packet-classification test.
+
+The test fixture is synthetic. Physical DMA-BUF/GPU import, NPU performance,
+Kodi installation and actual HDMI 3D cadence remain device-validation tasks.

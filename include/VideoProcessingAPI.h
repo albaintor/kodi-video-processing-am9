@@ -4,7 +4,7 @@
 /*
  * Experimental in-process video processing ABI. C types only: no Kodi,
  * FFmpeg, GL headers, STL objects or allocator ownership cross the boundary.
- * Version 2 covers temporal processing of 8-bit planar YUV in a GLES context.
+ * Version 3 covers temporal processing of 8-bit planar YUV in a GLES context.
  */
 #include <stdint.h>
 
@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define KODI_VP_ABI_VERSION 2u
+#define KODI_VP_ABI_VERSION 3u
 #define KODI_VP_QUERY_SYMBOL "kodi_video_processor_query"
 #define KODI_VP_MAX_FIELDS 6u
 
@@ -79,6 +79,35 @@ typedef struct KODI_VP_STREAM_INFO
   double target_fps;
 } KODI_VP_STREAM_INFO;
 
+/* Called once per stream, using the add-on's own settings. */
+typedef struct KODI_VP_SETTINGS
+{
+  void* context;
+  int32_t (*get_int)(void* context, const char* key, int32_t fallback);
+} KODI_VP_SETTINGS;
+
+typedef struct KODI_VP_CONFIGURATION
+{
+  uint32_t quality;
+  double preferred_fps;
+  double fallback_fps;
+  /* Distinct requested rate, with a cadence-preserving fallback if allowed. */
+  uint32_t repeat_fallback;
+  uint32_t notify_fallback;
+} KODI_VP_CONFIGURATION;
+
+/* An optional software stereo decoder exposes borrowed views until pop().
+ * Kodi retains buffer allocation, PTS and playback scheduling. */
+typedef struct KODI_VP_STEREO_FRAME
+{
+  const uint8_t* planes[2][3];
+  int32_t strides[3];
+  uint32_t width;
+  uint32_t height;
+  int64_t pts_us; /* INT64_MIN if unavailable */
+  uint32_t duplicate;
+} KODI_VP_STEREO_FRAME;
+
 typedef struct KODI_VP_PREPARE_REQUEST
 {
   KODI_VP_PAIR pair;
@@ -141,9 +170,26 @@ typedef struct KODI_VP_API
   uint32_t version;
   uint32_t size;
   const char* name;
+  uint32_t (*configure)(const KODI_VP_STREAM_INFO* stream, const KODI_VP_SETTINGS* settings,
+                        KODI_VP_CONFIGURATION* configuration);
   uint32_t (*supports_stream)(const KODI_VP_STREAM_INFO* stream);
   void* (*prepare_create)(const KODI_VP_STREAM_INFO* stream);
   void (*prepare_destroy)(void* context);
+  void (*prepare_reset)(void* context);
+  uint32_t (*prepare_async)(void* context);
+  uint32_t (*prepare_cut)(void* context, const KODI_VP_PAIR* pair);
+  /* Optional compressed-packet inspection and stereo software fallback.
+   * Return 0 if unsupported, never discard reference pictures. */
+  uint32_t (*packet_disposable)(void* context, const uint8_t* data, uint32_t size, int32_t nal_length);
+  void (*observe_decode)(void* context, double interval_us, uint32_t awaited, double source_us);
+  double (*decode_pace)(void* context);
+  uint32_t (*skip_packet)(void* context, double pts_us, double newest_us, double ahead_us, double source_us);
+  uint32_t (*skipped_between)(void* context, double from_us, double to_us);
+  uint32_t (*decoder_open)(void* context, const uint8_t* extra, uint32_t size, uint32_t annex);
+  uint32_t (*decoder_feed)(void* context, const uint8_t* data, uint32_t size, int64_t pts_us);
+  uint32_t (*decoder_end)(void* context);
+  uint32_t (*decoder_peek)(void* context, uint32_t reverse, KODI_VP_STEREO_FRAME* frame);
+  void (*decoder_pop)(void* context);
   uint32_t (*prepare_reuses)(void* context, uint64_t serial, uint32_t views);
   uint32_t (*prepare_submit)(void* context, const KODI_VP_PREPARE_REQUEST* request,
                              KODI_VP_FIELD fields[KODI_VP_MAX_FIELDS]);

@@ -35,3 +35,13 @@ for stage in 0 1 2 3; do
   done
 done
 AM9_FAKE_RUNTIME="$build/fake-adla.so" EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" bundled
+
+if [ -n "${VP_MVC_ROOT:-}" ]; then
+  "${CC:-cc}" -std=gnu11 -O2 -fPIC -fwrapv -flax-vector-conversions \
+    -Wno-override-init -I"$VP_MVC_ROOT" -c "$VP_MVC_ROOT/src/edge264mvc.c" -o "$build/edge.o"
+  "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -DFMT_HEADER_ONLY \
+    $VP_INCLUDES -I"$VP_MVC_ROOT" -I"$include" "$extension/AM9Module.cpp" "$build/edge.o" \
+    -o "$build/module-mvc.so" -Wl,-z,defs $VP_LIBS -ldl -pthread
+  "$CXX" -std=c++17 -O2 -I"$include" -I"$tests" "$tests/mvc.cpp" -o "$build/mvc" -ldl -pthread
+  "$build/mvc" "$build/module-mvc.so" "$VP_MVC_ROOT/tests/liveness/mvc_gop16_dpb_cavlc.264"
+fi
