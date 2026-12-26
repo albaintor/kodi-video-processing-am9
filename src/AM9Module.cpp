@@ -96,7 +96,8 @@ void* PrepareCreate(const KODI_VP_STREAM_INFO* stream) noexcept
         access((addonRoot+"/librife-adla.so").c_str(),R_OK)==0 &&
         access((addonRoot+"/libadla.so").c_str(),R_OK)==0 &&
         access((addonRoot+"/libnnsdk.so").c_str(),R_OK)==0 &&
-        access("/storage/.config/am9-system-adla",F_OK)!=0;
+        (access("/storage/.config/am9-system-adla",F_OK)!=0 ||
+         access("/usr/lib/librife-adla.so",R_OK)!=0);
     const std::string libraryPath=bundled?addonRoot+"/librife-adla.so":"/usr/lib/librife-adla.so";
     const std::string models=bundled?addonRoot+"/models":"/usr/share/am9/rife";
     const bool library=access(libraryPath.c_str(),R_OK)==0;
@@ -316,7 +317,12 @@ std::string ModelPath()
 
 void* RenderCreate() noexcept
 {
-  try {return new AM9::RenderBackend(ModelPath());}
+  try
+  {
+    const auto directory=ModuleDirectory();
+    if(!directory.empty())AM9::programs.Open(directory+"/cache");
+    return new AM9::RenderBackend(ModelPath());
+  }
   catch(...) {return nullptr;}
 }
 
@@ -343,7 +349,10 @@ uint32_t Render(void* context,const KODI_VP_RENDER_REQUEST* request,
   catch(...) { return 0; }
 }
 
-const KODI_VP_API api{KODI_VP_ABI_VERSION,sizeof(KODI_VP_API),"AM9 MEMC",
+#ifndef AM9_MODULE_NAME
+#define AM9_MODULE_NAME "AM9 MEMC"
+#endif
+const KODI_VP_API api{KODI_VP_ABI_VERSION,sizeof(KODI_VP_API),AM9_MODULE_NAME,
   Configure,SupportsStream,PrepareCreate,PrepareDestroy,PrepareReset,PrepareAsync,PrepareCut,
   PacketDisposable,ObserveDecode,DecodePace,SkipPacket,SkippedBetween,DecoderOpen,DecoderFeed,DecoderEnd,DecoderPeek,DecoderPop,
   PrepareReuses,PrepareSubmit,FieldRelease,

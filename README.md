@@ -2,7 +2,7 @@
 
 Independent native GPU/NPU MEMC add-on for the experimental
 [CoreELEC Kodi video processor API](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean).
-ABI 3 add-on version 0.2.0 is a separate test candidate, not compatible with
+ABI 3 add-on version 0.2.1 is a separate test candidate, not compatible with
 the previous ABI 2 host/package.
 
 Kodi retains buffer ownership, hardware capture, source timestamps, A/V sync,
@@ -30,8 +30,21 @@ The OS image only provides the NPU kernel driver and capture transport. The
 test ZIP contains the RIFE GPU model, identical pinned ADLA runtime/model
 inputs and optional software MVC decoder. The previous ABI 2 image and ZIP
 remain available as a reference. The ABI 3 image no longer includes a system
-ADLA runtime or RIFE models; remove any system-runtime override marker
-`/storage/.config/am9-system-adla` before testing the bundled runtime.
+ADLA runtime or RIFE models. The system-runtime override marker
+`/storage/.config/am9-system-adla` is ignored when that runtime is missing.
+
+## Start of playback
+
+The driver compiles the GLES programs on the render thread. The add-on builds
+them all before the first interpolated picture and keeps the linked programs in
+its `cache` directory for the next start. An add-on or driver update rebuilds
+them. Three log lines time the start:
+
+| Line | Meaning |
+|---|---|
+| `AM9 GLES setup ms=` | programs and textures, `cached` or `compiled` |
+| `AM9 RIFE ADLA loaded` | NPU runtime and models, the Fast profile is used meanwhile |
+| `AM9 GLES stereo warp` | the GPU is too slow at this rate, the warp raster is reduced |
 
 ## Build standalone
 

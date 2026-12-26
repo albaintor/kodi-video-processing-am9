@@ -149,6 +149,7 @@ class Adla
   }
   void Work()
   {
+    const auto loading=Clock::now();
     void* lib=dlopen(runtimeLibrary.c_str(),RTLD_NOW|RTLD_LOCAL);
     auto create=lib?reinterpret_cast<void*(*)(const char*,int)>(dlsym(lib,"am9_create_v2")):nullptr;
     auto infer=lib?reinterpret_cast<int(*)(void*,const float*,float*,float)>(dlsym(lib,"am9_infer_at")):nullptr;
@@ -161,6 +162,8 @@ class Adla
       if(lib)dlclose(lib);
       return;
     }
+    ModuleLog(KODI_VP_INFO,"AM9 RIFE ADLA loaded {}x{} ms={:.0f}",W,H,
+              std::chrono::duration<double,std::milli>(Clock::now()-loading).count());
     std::vector<float> raw(W*H*8);
     unsigned completed=0,panEyes=0;
     double sum=0;

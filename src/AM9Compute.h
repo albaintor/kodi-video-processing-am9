@@ -67,6 +67,8 @@ void main(){
  }
  if(valid)imageStore(dst,q,max(.2*sum,sum));
 })";
+    const std::string file=programs.File(source);
+    if((id=programs.Load(file)))return;
     GLuint sh=glCreateShader(GL_COMPUTE_SHADER);
     glShaderSource(sh,1,&source,nullptr);
     glCompileShader(sh);
@@ -76,10 +78,12 @@ void main(){
     if(ok)
     {
       id=glCreateProgram();
+      glProgramParameteri(id,GL_PROGRAM_BINARY_RETRIEVABLE_HINT,GL_TRUE);
       glAttachShader(id,sh);
       glLinkProgram(id);
       glGetProgramiv(id,GL_LINK_STATUS,&ok);
-      if(!ok){glGetProgramInfoLog(id,sizeof(msg),nullptr,msg);Clear();}
+      if(ok)programs.Store(file,id);
+      else {glGetProgramInfoLog(id,sizeof(msg),nullptr,msg);Clear();}
     }
     else glGetShaderInfoLog(sh,sizeof(msg),nullptr,msg);
     glDeleteShader(sh);

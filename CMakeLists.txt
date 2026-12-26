@@ -1,7 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
-project(video_processing_am9 VERSION 0.2.0 LANGUAGES C CXX)
+project(video_processing_am9 VERSION 0.2.1 LANGUAGES C CXX)
 include(GNUInstallDirs)
+include(CheckCXXCompilerFlag)
+# A GNU unique symbol pins the library in the process: dlclose() keeps it and
+# Kodi would run the previous version after an add-on update.
+check_cxx_compiler_flag(-fno-gnu-unique VP_NO_GNU_UNIQUE)
+if(VP_NO_GNU_UNIQUE)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-gnu-unique>)
+endif()
 find_package(fmt CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_path(VP_GLES_INCLUDE GLES3/gl3.h)

@@ -7,6 +7,12 @@ extern "C" int __real_access(const char*,int);
 extern "C" void* __real_dlopen(const char*,int);
 extern "C" int __wrap_access(const char* path,int mode)
 {
+  // The system runtime was requested, then the image that held it was replaced.
+  if(std::getenv("AM9_FAKE_STALE_MARKER"))
+  {
+    if(!std::strcmp(path,"/storage/.config/am9-system-adla"))return 0;
+    if(!std::strcmp(path,"/usr/lib/librife-adla.so"))return -1;
+  }
   if(!std::strcmp(path,"/dev/adla0") || !std::strcmp(path,"/usr/lib/librife-adla.so") ||
      !std::strncmp(path,"/usr/share/am9/rife/",20))
     return 0;

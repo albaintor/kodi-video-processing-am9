@@ -3,10 +3,13 @@
 #include <GLES3/gl3.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 namespace AM9
@@ -89,6 +92,97 @@ struct Tex
   void Clear(){if(id) glDeleteTextures(1,&id);id=0;}
 };
 
+// Linked programs, kept next to the add-on. The driver compiles on the render
+// thread, in front of the first pictures. Any mismatch falls back to the source.
+class ProgramCache
+{
+  struct Header {uint32_t magic,format,size,reserved;uint64_t sum;};
+  static constexpr uint32_t MAGIC=0x31503941; // A9P1
+  std::string directory,identity;
+  bool checked{},usable{};
+  static uint64_t Hash(const char* data,size_t size,uint64_t hash=14695981039346656037ull)
+  {
+    for(size_t i=0;i<size;++i)hash=(hash^uint8_t(data[i]))*1099511628211ull;
+    return hash;
+  }
+  bool Usable()
+  {
+    if(!checked)
+    {
+      checked=true;
+      GLint formats=0;
+      glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS,&formats);
+      for(GLenum name:{GL_VENDOR,GL_RENDERER,GL_VERSION})
+        if(const auto* text=glGetString(name))identity+=reinterpret_cast<const char*>(text)+std::string("\n");
+      usable=formats>0 && !identity.empty() && !directory.empty();
+    }
+    return usable;
+  }
+public:
+  unsigned loaded{},compiled{};
+  void Open(const std::string& path)
+  {
+    if(directory==path)return;
+    directory=path;
+    identity.clear();
+    checked=usable=false;
+  }
+  // The driver and the full source select the file: an update never matches.
+  std::string File(const std::string& source)
+  {
+    if(!Usable())return {};
+    char name[24];
+    std::snprintf(name,sizeof(name),"/%016llx.bin",static_cast<unsigned long long>(
+        Hash(source.data(),source.size(),Hash(identity.data(),identity.size()))));
+    return directory+name;
+  }
+  // Return a linked program, 0 to compile it.
+  GLuint Load(const std::string& file)
+  {
+    if(file.empty())return 0;
+    std::ifstream in(file,std::ios::binary);
+    Header h{};
+    if(!in.read(reinterpret_cast<char*>(&h),sizeof(h)) || h.magic!=MAGIC || !h.size || h.size>(8u<<20))return 0;
+    std::vector<char> data(h.size);
+    if(!in.read(data.data(),h.size) || Hash(data.data(),h.size)!=h.sum)return 0;
+    const GLuint id=glCreateProgram();
+    glProgramBinary(id,h.format,data.data(),GLsizei(h.size));
+    GLint ok=0;
+    glGetProgramiv(id,GL_LINK_STATUS,&ok);
+    // A refused format is not an error of the engine.
+    for(int n=0;n<16 && glGetError()!=GL_NO_ERROR;++n)ok=0;
+    if(ok){++loaded;return id;}
+    glDeleteProgram(id);
+    std::remove(file.c_str());
+    return 0;
+  }
+  void Store(const std::string& file,GLuint id)
+  {
+    ++compiled;
+    if(file.empty())return;
+    GLint size=0;
+    glGetProgramiv(id,GL_PROGRAM_BINARY_LENGTH,&size);
+    if(size<=0 || size>(8<<20))return;
+    std::vector<char> data(size);
+    GLenum format=0;
+    GLsizei written=0;
+    glGetProgramBinary(id,size,&written,&format,data.data());
+    if(glGetError()!=GL_NO_ERROR || written<=0)return;
+    const Header h{MAGIC,format,uint32_t(written),0,Hash(data.data(),written)};
+    mkdir(directory.c_str(),0755);
+    const std::string partial=file+".tmp";
+    {
+      std::ofstream out(partial,std::ios::binary|std::ios::trunc);
+      out.write(reinterpret_cast<const char*>(&h),sizeof(h));
+      out.write(data.data(),written);
+      out.close();
+      if(!out){std::remove(partial.c_str());return;}
+    }
+    if(std::rename(partial.c_str(),file.c_str()))std::remove(partial.c_str());
+  }
+};
+inline ProgramCache programs;
+
 struct Pass
 {
   GLuint id{};
@@ -97,7 +191,10 @@ struct Pass
     const char* vs=R"(#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);})";
     const std::string fs=std::string("#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n")+body;
+    const std::string file=programs.File(vs+fs);
+    if((id=programs.Load(file)))return true;
     id=glCreateProgram();
+    glProgramParameteri(id,GL_PROGRAM_BINARY_RETRIEVABLE_HINT,GL_TRUE);
     for(GLenum kind:{GL_VERTEX_SHADER,GL_FRAGMENT_SHADER})
     {
       GLuint sh=glCreateShader(kind);
@@ -114,6 +211,7 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-
     GLint ok=0;
     glGetProgramiv(id,GL_LINK_STATUS,&ok);
     if(!ok){char msg[1024]{};glGetProgramInfoLog(id,sizeof(msg),nullptr,msg);error=msg;}
+    else programs.Store(file,id);
     return ok;
   }
   void Clear(){if(id) glDeleteProgram(id);id=0;}

@@ -63,6 +63,7 @@ public:
       m_am9Fallback=false;
     }
     m_am9->precompute=!endpoint && !meta.cut && !meta.useAdla;
+    m_am9->expectNetwork=meta.useAdla;
     if(meta.cut)m_am9->historyEnd[0]=m_am9->historyEnd[1]=0;
     // Exact results are published independently for each presentation time.
     m_am9->adlaData=nullptr;
@@ -132,6 +133,12 @@ public:
         ok=m_am9->Render(first,frame(request.pair.future),
                          int(request.pair.width),int(request.pair.height),meta.views,quality,synthesis,
                          m_modelPath.c_str(),ids);
+      if(ok && m_am9->setupMs>0.)
+      {
+        ModuleLog(KODI_VP_INFO,"AM9 GLES setup ms={:.0f} level={} programs cached={} compiled={}",
+                  m_am9->setupMs,quality,programs.loaded,programs.compiled);
+        m_am9->setupMs=0.;
+      }
       m_am9->filmSource=ok && nativeFilm?first.serial:0;
       if(m_am9->filmSource)std::copy_n(ids,3,m_am9->filmIds);
       m_am9->adlaData=nullptr;

@@ -149,6 +149,8 @@ struct GPU
     if(Depth()>0){refinement=Depth()-1;return true;}
     return false;
   }
+  bool expectNetwork{};
+  double setupMs{};
   std::string error;
   bool failed{},rifeReady{},reportedPrior{};
   GLenum prior{};
@@ -559,14 +561,14 @@ void main(){
       rifeReady=net.Init(model,error);
       if(!rifeReady)return false;
     }
-    return true;
+    return !expectNetwork || quality!=1 || InitStabilize();
   }
 
-  // Remove common-mode drift: anchor (1-t)*A+t*B at the output pixel.
-  // Validate the remaining displacement against source luma at phase t.
-  bool Stabilize(int i,int j,int eye,float phase)
+  // Largest program of the NPU path. Built with the others when a network is
+  // expected, not in front of its first result.
+  bool InitStabilize()
   {
-    if(!stabilize.id && !stabilize.Init(R"(
+    return stabilize.id || stabilize.Init(R"(
 uniform sampler2D a,b,raw,history;
 uniform int continuous;
 uniform vec2 grid,fit;
@@ -726,7 +728,14 @@ void main(){
    v=vec2(0);best=nativeError;mask=.5;
  }
  result=vec4(v,mask,1.-smoothstep(.025,.12,best));
-})",error))return false;
+})",error);
+  }
+
+  // Remove common-mode drift: anchor (1-t)*A+t*B at the output pixel.
+  // Validate the remaining displacement against source luma at phase t.
+  bool Stabilize(int i,int j,int eye,float phase)
+  {
+    if(!InitStabilize())return false;
     const bool compact=lean && adlaWidth>=192;
     const bool hd=adlaWidth==256 && !externalExact && !compact;
     const bool enhanced=temporal && compact && projectionOnly && adlaWidth==256 && !externalExact;
@@ -894,7 +903,13 @@ void main(){
       cachedPhase=-1.f;
     }
     if(fbo && (width!=w || height!=h || views!=eyes || level!=quality || activeMode!=neuralMode))Clear();
-    if(!fbo && !Init(w,h,eyes,quality,model)){failed=true;return false;}
+    if(!fbo)
+    {
+      const auto begin=std::chrono::steady_clock::now();
+      programs.loaded=programs.compiled=0;
+      if(!Init(w,h,eyes,quality,model)){failed=true;return false;}
+      setupMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+    }
     if(!Check("GLES init"))return false;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo);
     auto slot=[&](uint64_t id,uint64_t other)

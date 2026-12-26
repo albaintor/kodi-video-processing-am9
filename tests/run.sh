@@ -11,15 +11,33 @@ tests="$root/tests"
 : "${VP_INCLUDES:=}"
 : "${VP_LIBS:=-lGLESv2 -lEGL}"
 : "${CXX:=c++}"
+unique=
+if echo 'int x;' | "${CXX}" -fno-gnu-unique -x c++ -fsyntax-only - 2>/dev/null; then unique=-fno-gnu-unique; fi
 "${CXX}" -std=c++17 -O2 -Wall -Wextra -Werror=return-type -fPIC -shared \
-  -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES -I"$include" \
+  $unique -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES -I"$include" \
   "$extension/AM9Module.cpp" -o "$build/module.so" -Wl,-z,defs $VP_LIBS -ldl -pthread
 "${CXX}" -std=c++17 -O2 -Wall -Wextra $VP_INCLUDES -I"$include" -I"$tests" "$tests/check.cpp" \
   -o "$build/check" $VP_LIBS -ldl -pthread
-EGL_PLATFORM=surfaceless "$build/check" "$build/module.so"
+EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/first.log"
+# The second start loads every program from the cache, a damaged file is rebuilt.
+if ls "$build"/cache/*.bin >/dev/null 2>&1; then
+  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/second.log"
+  grep -q "compiled=[1-9]" "$build/first.log"
+  ! grep -q "compiled=[1-9]" "$build/second.log"
+  for file in "$build"/cache/*.bin; do printf damaged | dd of="$file" bs=1 seek=40 conv=notrunc 2>/dev/null; done
+  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/third.log"
+  ! grep -q "cached=[1-9]" "$build/third.log"
+else
+  echo "No program binaries on this driver, cache not tested"
+fi
+"${CXX}" -std=c++17 -O2 -fPIC -shared $unique -fvisibility=hidden -DFMT_HEADER_ONLY \
+  -DAM9_MODULE_NAME='"AM9 updated"' $VP_INCLUDES -I"$include" "$extension/AM9Module.cpp" \
+  -o "$build/updated.so" -Wl,-z,defs $VP_LIBS -ldl -pthread
+"${CXX}" -std=c++17 -O2 -Wall -Wextra -I"$include" -I"$tests" "$tests/reload.cpp" -o "$build/reload" -ldl
+"$build/reload" "$build/module.so" "$build/updated.so" "$build"
 "${CXX}" -std=c++17 -O2 -fPIC -shared "$tests/fake-adla.cpp" -o "$build/fake-adla.so"
 "${CXX}" -std=c++17 -O2 -Wall -Wextra -fPIC -shared \
-  -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES -I"$include" \
+  $unique -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES -I"$include" \
   "$extension/AM9Module.cpp" "$tests/fake-adla-paths.cpp" -o "$build/module-test.so" \
   -Wl,--wrap=access,--wrap=dlopen,-z,defs $VP_LIBS -ldl -pthread
 AM9_FAKE_RUNTIME="$build/fake-adla.so" EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" fake
@@ -35,6 +53,7 @@ for stage in 0 1 2 3; do
   done
 done
 AM9_FAKE_RUNTIME="$build/fake-adla.so" EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" bundled
+AM9_FAKE_STALE_MARKER=1 EGL_PLATFORM=surfaceless "$build/check" "$build/module-test.so" bundled
 
 if [ -n "${VP_MVC_ROOT:-}" ]; then
   "${CC:-cc}" -std=gnu11 -O2 -fPIC -fwrapv -flax-vector-conversions \
