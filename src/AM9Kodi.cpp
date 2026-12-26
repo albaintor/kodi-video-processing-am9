@@ -129,8 +129,8 @@ struct Pair
 template<class Item>
 void Keep(std::deque<std::shared_ptr<Item>>& items, std::shared_ptr<Item> item)
 {
-  // More than Kodi has between the decoder and the display
-  constexpr size_t COUNT = 10;
+  // More than Kodi has between the decoder and the display: 16 outputs, two or more per picture
+  constexpr size_t COUNT = 14;
   items.push_back(std::move(item));
   if (items.size() > COUNT)
     items.pop_front();

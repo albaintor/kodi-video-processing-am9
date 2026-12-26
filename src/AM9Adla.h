@@ -361,8 +361,9 @@ public:
     previousId=idB;
     {
       std::lock_guard lock(mutex);
-      // Absorb short decoder bursts. Bound latency on seeks and overload.
-      while(pending.size()>=(clockedMVC?6u:2u))pending.pop_front();
+      // Absorb decoder bursts: Kodi gets up to six pairs ahead at the start.
+      // Bound the latency on seeks and overload.
+      while(pending.size()>=(clockedMVC?6u:4u))pending.pop_front();
       pending.push_back(std::move(job));
     }
     cv.notify_one();
