@@ -13,8 +13,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace
 {
@@ -30,13 +34,24 @@ class ATTR_DLL_LOCAL CProcessor : public kodi::addon::CInstanceVideoProcessor
 public:
   using CInstanceVideoProcessor::CInstanceVideoProcessor;
 
+  ~CProcessor() override
+  {
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_stop = true;
+    }
+    m_wake.notify_all();
+    if (m_worker.joinable())
+      m_worker.join();
+  }
+
   bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
   {
     const VIDEO_PROCESSOR_COLOR& color = stream.color;
     kodi::Log(ADDON_LOG_INFO,
-              "source %ux%u, %u bit %s, %.3f fps, 3D %d, matrix %d, range %d, primaries %d, "
+              "source %s %ux%u, %u bit %s, %.3f fps, 3D %d, matrix %d, range %d, primaries %d, "
               "transfer %d, %.0f cd/m2, MaxCLL %u; display %ux%u at %.3f Hz, HDR %s",
-              stream.width, stream.height, stream.bit_depth,
+              stream.codec, stream.width, stream.height, stream.bit_depth,
               stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR ? "planar" : "semi-planar", stream.fps,
               stream.stereo, color.space, color.range, color.primaries, color.transfer,
               color.max_luminance, color.max_cll, stream.display.width, stream.display.height,
@@ -87,9 +102,13 @@ public:
         output.color.max_cll = output.color.max_fall = 0;
       }
     }
+    output.prefetch = 3;
     m_output = output;
-    kodi::Log(ADDON_LOG_INFO, "mode %d, output %ux%u, %.3f fps, transfer %d", m_mode, output.width,
-              output.height, output.fps, output.color.transfer);
+    kodi::Log(ADDON_LOG_INFO,
+              "mode %d, output %ux%u, %.3f fps, transfer %d; Kodi would set the display to %.3f Hz",
+              m_mode, output.width, output.height, output.fps, output.color.transfer,
+              GetDisplayFps(output));
+    m_worker = std::thread(&CProcessor::Work, this);
     return true;
   }
 
@@ -99,20 +118,33 @@ public:
     m_restart = true;
   }
 
-  void Submit(const VIDEO_PROCESSOR_PICTURE& picture) override
+  bool Decode(const VIDEO_PROCESSOR_PACKET& packet) override
+  {
+    ++m_packets;
+    m_bytes += static_cast<unsigned long>(packet.size);
+    return true;
+  }
+
+  bool Submit(const VIDEO_PROCESSOR_PICTURE& picture) override
   {
     // Read a few values to be sure that the memory is there
+    const unsigned long sum = Sum(picture);
     const auto& luma = picture.planes[0];
-    unsigned long sum = 0;
-    if (luma.data)
-      for (unsigned int i = 0; i < 64; ++i)
-        sum += luma.data[size_t(luma.stride) * (m_stream.height * i / 64) + luma.stride / 128 * i +
-                         (m_stream.bit_depth > 8 ? 1 : 0)];
     if (!m_submitted++)
       kodi::Log(ADDON_LOG_INFO, "first picture in memory: CPU %s, stride %d, DMA-BUF %s, modifier %llx",
                 luma.data ? "yes" : "no", luma.stride, luma.dma_fd >= 0 ? "yes" : "no",
                 static_cast<unsigned long long>(luma.dma_modifier));
     m_sum += sum;
+
+    // Every fourth one is read again later, as a neural engine would do
+    if (!luma.data || m_submitted % 4 != 0)
+      return false;
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_later.push_back({picture, sum});
+    }
+    m_wake.notify_all();
+    return true;
   }
 
   bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
@@ -134,6 +166,37 @@ public:
   }
 
 private:
+  unsigned long Sum(const VIDEO_PROCESSOR_PICTURE& picture) const
+  {
+    const auto& luma = picture.planes[0];
+    unsigned long sum = 0;
+    if (luma.data)
+      for (unsigned int i = 0; i < 64; ++i)
+        sum += luma.data[size_t(luma.stride) * (m_stream.height * i / 64) + luma.stride / 128 * i +
+                         (m_stream.bit_depth > 8 ? 1 : 0)];
+    return sum;
+  }
+
+  void Work()
+  {
+    std::unique_lock<std::mutex> lock(m_mutex);
+    while (true)
+    {
+      m_wake.wait(lock, [this] { return m_stop || !m_later.empty(); });
+      if (m_later.empty())
+        return;
+      const Later later = m_later.front();
+      m_later.pop_front();
+      lock.unlock();
+      std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      ++m_kept;
+      if (Sum(later.picture) != later.sum)
+        ++m_changed;
+      ReleasePicture(later.picture.id);
+      lock.lock();
+    }
+  }
+
   bool Draw(const VIDEO_PROCESSOR_TEXTURES& current,
             const VIDEO_PROCESSOR_TEXTURES* next,
             double position,
@@ -200,10 +263,12 @@ private:
     const unsigned long submitted = m_submitted;
     kodi::Log(ADDON_LOG_INFO,
               "%.1f outputs/s (expected %.1f), %.1f sources/s, single %lu, out of order %lu, "
-              "CPU %.2f ms (max %.2f), luma sum %lu",
+              "CPU %.2f ms (max %.2f), luma sum %lu, packets %lu (%lu kB), kept %lu of which "
+              "changed %lu",
               (m_rendered - m_renderedBefore) / seconds, m_output.fps,
               (submitted - m_submittedBefore) / seconds, m_unpaired, m_backwards,
-              m_duration / double(m_rendered - m_renderedBefore), m_longest, m_sum.load());
+              m_duration / double(m_rendered - m_renderedBefore), m_longest, m_sum.load(),
+              m_packets.load(), m_bytes.load() / 1024, m_kept.load(), m_changed.load());
     m_renderedBefore = m_rendered;
     m_submittedBefore = submitted;
     m_unpaired = 0;
@@ -220,7 +285,19 @@ private:
   bool m_failed{false};
   std::atomic<bool> m_restart{true};
 
-  std::atomic<unsigned long> m_submitted{0}, m_sum{0};
+  struct Later
+  {
+    VIDEO_PROCESSOR_PICTURE picture;
+    unsigned long sum;
+  };
+  std::thread m_worker;
+  std::mutex m_mutex;
+  std::condition_variable m_wake;
+  std::deque<Later> m_later;
+  bool m_stop{false};
+
+  std::atomic<unsigned long> m_submitted{0}, m_sum{0}, m_packets{0}, m_bytes{0}, m_kept{0},
+      m_changed{0};
   unsigned long m_rendered{0}, m_renderedBefore{0}, m_submittedBefore{0};
   unsigned long m_unpaired{0}, m_backwards{0};
   uint64_t m_lastId{0};

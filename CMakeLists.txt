@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
-project(video_processing_am9 VERSION 0.3.0 LANGUAGES C CXX)
+project(video_processing_am9 VERSION 0.4.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CheckCXXCompilerFlag)
 # A GNU unique symbol pins the library in the process: dlclose() keeps it and
@@ -36,7 +36,7 @@ if(VP_KODI_DEVKIT)
   endif()
   target_sources(video-processing-am9 PRIVATE src/AM9Kodi.cpp)
   target_include_directories(video-processing-am9 PRIVATE "${VP_KODI_DEVKIT}")
-  foreach(interface GLOBAL_VERSION_MAIN GLOBAL_VERSION_GENERAL INSTANCE_VERSION_VIDEOPROCESSOR)
+  foreach(interface GLOBAL_VERSION_MAIN GLOBAL_VERSION_GENERAL INSTANCE_VERSION_VIDEOCODEC INSTANCE_VERSION_VIDEOPROCESSOR)
     file(STRINGS "${VP_KODI_DEVKIT}/kodi/versions.h" line REGEX "#define ADDON_${interface} ")
     string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" version "${line}")
     string(REGEX REPLACE "(GLOBAL|INSTANCE)_VERSION_(.*)" "\\1.\\2" name "${interface}")

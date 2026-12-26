@@ -4,6 +4,8 @@
  * instead of the ABI 3 of the first AM9 images. Kodi gives one picture at a time, the engine takes
  * pairs: this keeps the last pictures and the motion fields prepared between them.
  */
+#include "AM9Decoder.h"
+#include "AM9Repack.h"
 #include "VideoProcessingAPI.h"
 
 #include <kodi/General.h>
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -93,7 +96,8 @@ struct Source
 {
   double pts{0.0};
   std::shared_ptr<Memory> memory; // of a hardware decoder
-  std::vector<uint8_t> copy; // or of a software decoder, which only lends its planes
+  std::vector<uint8_t> copy; // of a software decoder, which only lends its planes, or repacked
+  bool duplicate{false}; // both views are the same
   KODI_VP_FRAME frame{};
 
   static void Sync(void* source, uint32_t begin)
@@ -109,6 +113,8 @@ struct Pair
   uint64_t current{0};
   uint64_t next{0};
   bool cut{false};
+  uint32_t flags{0};
+  uint32_t periods{1}; // of the source, more than one around a skipped picture
   const KODI_VP_API* engine{nullptr};
   KODI_VP_FIELD fields[KODI_VP_MAX_FIELDS]{};
   uint32_t count{0};
@@ -129,6 +135,32 @@ void Keep(std::deque<std::shared_ptr<Item>>& items, std::shared_ptr<Item> item)
   if (items.size() > COUNT)
     items.pop_front();
 }
+
+bool SameRate(double a, double b)
+{
+  return std::fabs(a - b) < 0.01;
+}
+
+// The size of the length in front of each unit of an H.264 packet, 0 for start codes
+int LengthSize(const VIDEO_PROCESSOR_PACKET& packet)
+{
+  for (const int size : {4, 3, 2, 1})
+  {
+    size_t at = 0;
+    while (at + size < packet.size)
+    {
+      size_t length = 0;
+      for (int i = 0; i < size; ++i)
+        length = length << 8 | packet.data[at + i];
+      if (length == 0)
+        break;
+      at += size + length;
+    }
+    if (at == packet.size)
+      return size;
+  }
+  return 0;
+}
 } // namespace
 
 class ATTR_DLL_LOCAL CProcessor : public kodi::addon::CInstanceVideoProcessor
@@ -146,31 +178,39 @@ public:
   bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
   {
     if (!m_engine || stream.graphics != VIDEO_PROCESSOR_GRAPHICS_GLES ||
-        stream.layout != VIDEO_PROCESSOR_LAYOUT_PLANAR || stream.bit_depth != 8 ||
-        stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM || stream.fps <= 0.0)
+        stream.bit_depth != 8 || stream.fps <= 0.0 ||
+        (stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM && stream.height % 4 != 0))
       return false;
 
+    m_layout.width = stream.width;
+    m_layout.height = stream.height;
+    m_layout.stacked = stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
+    m_layout.joined = stream.layout == VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR;
+
     m_info = {};
-    m_info.views = stream.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT ? 2 : 1;
+    m_info.views = stream.stereo == VIDEO_PROCESSOR_STEREO_NONE ? 1 : 2;
     m_info.layout = m_info.views == 2 ? KODI_VP_LAYOUT_SBS : KODI_VP_LAYOUT_MONO;
     m_info.source_fps = stream.fps;
     m_info.format = KODI_VP_I420;
-    m_info.width = stream.width;
-    m_info.height = stream.height;
+    m_info.width = m_layout.EngineWidth();
+    m_info.height = m_layout.EngineHeight();
 
     const KODI_VP_SETTINGS settings{nullptr, Setting};
     KODI_VP_CONFIGURATION configuration{};
     if (!m_engine->configure(&m_info, &settings, &configuration))
       return false;
     m_info.quality = configuration.quality;
-    m_info.target_fps = configuration.preferred_fps;
+    m_info.target_fps = ChooseRate(configuration, output);
 
     m_prepare = m_engine->prepare_create(&m_info);
     if (!m_prepare)
       return false;
     m_async = m_engine->prepare_async(m_prepare) != 0;
     m_interval = STREAM_TIME_BASE / m_info.target_fps;
+    m_period = STREAM_TIME_BASE / m_info.source_fps;
     output.fps = m_info.target_fps;
+    // The decoder is barely fast enough for two views, and the neural engine needs some time
+    output.prefetch = m_info.views == 2 ? 6 : m_async ? 2 : 0;
     outputFps = m_info.target_fps;
 
     static std::atomic<uint64_t> streams{0};
@@ -183,21 +223,50 @@ public:
     m_engine->prepare_reset(m_prepare);
     m_last.reset();
     m_memory.clear();
+    m_firstPts = STREAM_NOPTS_VALUE;
+    m_shownPts = STREAM_NOPTS_VALUE;
   }
 
-  void Submit(const VIDEO_PROCESSOR_PICTURE& picture) override
+  bool Decode(const VIDEO_PROCESSOR_PACKET& packet) override
   {
+    if (m_info.views != 2)
+      return true;
+
+    // The engine follows all packets, to find those that neither view refers to
+    if (m_lengthSize < 0)
+      m_lengthSize = LengthSize(packet);
+    const bool disposable =
+        m_engine->packet_disposable(m_prepare, packet.data, packet.size, m_lengthSize) != 0;
+    if (packet.pts == STREAM_NOPTS_VALUE)
+      return true;
+    if (m_firstPts == STREAM_NOPTS_VALUE)
+      m_firstPts = packet.pts;
+    m_disposable += disposable;
+
+    const double newest = m_last ? m_last->pts : m_firstPts;
+    if (!disposable ||
+        !m_engine->skip_packet(m_prepare, packet.pts, newest, GetAhead(), m_period))
+      return true;
+    ++m_skipped;
+    return false;
+  }
+
+  bool Submit(const VIDEO_PROCESSOR_PICTURE& picture) override
+  {
+    if (m_info.views == 2)
+      Observe();
+
     std::shared_ptr<Source> last = std::move(m_last);
     std::shared_ptr<Source> source = Import(picture);
     if (!source)
-      return;
+      return false;
     m_last = source;
 
-    // The same rules as in Kodi, which shows pictures alone around a gap
+    // Kodi shows pictures alone around a gap, unless one was skipped there
     const double duration = last ? source->pts - last->pts : 0.0;
-    const double expected = STREAM_TIME_BASE / m_info.source_fps;
+    const bool skipped = last && m_engine->skipped_between(m_prepare, last->pts, source->pts);
     std::shared_ptr<Pair> pair;
-    if (duration > expected * 0.5 && duration < expected * 1.6)
+    if (duration > m_period * 0.5 && duration < m_period * (skipped ? 2.6 : 1.6))
       pair = Prepare(*last, *source);
     else
       m_nextPts = source->pts;
@@ -206,6 +275,7 @@ public:
     Keep(m_sources, std::move(source));
     if (pair)
       Keep(m_pairs, std::move(pair));
+    return false; // the memory stays mapped, and Kodi keeps the picture until it was rendered
   }
 
   bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
@@ -213,6 +283,7 @@ public:
               double position,
               uintptr_t* output) override
   {
+    m_shownPts = current.pts + (next ? position * (next->pts - current.pts) : 0.0);
     if (!next)
       return false;
 
@@ -241,6 +312,7 @@ public:
 
     KODI_VP_RENDER_REQUEST request{};
     request.pair = Describe(*first, *second);
+    request.pair.flags = pair->flags;
     if (pair->cut)
       request.pair.flags |= KODI_VP_SCENE_CUT;
     if (m_async)
@@ -251,6 +323,7 @@ public:
     request.display_fps = []() -> double { return outputFps; };
     request.phase = pair->cut ? 0.0f : static_cast<float>(std::clamp(position, 0.0, 1.0));
     request.eye = KODI_VP_MONO;
+    request.film_steps = m_repeat ? 2 * pair->periods : 0;
     if (request.phase > 0.025f)
     {
       for (uint32_t i = 0; i < pair->count && !request.prepared_field; ++i)
@@ -261,6 +334,15 @@ public:
     KODI_VP_TEXTURES textures{};
     if (!m_engine->render(m_render, &request, &textures) || textures.layout != m_info.layout)
       return false;
+    if (m_layout.Differs())
+    {
+      if (m_repack.Run(m_layout, textures.ids, output))
+        return true;
+      if (!m_repack.error.empty())
+        kodi::Log(ADDON_LOG_ERROR, "repacking failed: %s", m_repack.error.c_str());
+      m_repack.error.clear();
+      return false;
+    }
     std::copy_n(textures.ids, 3, output);
     return true;
   }
@@ -270,9 +352,64 @@ public:
     if (m_render)
       m_engine->render_destroy(m_render);
     m_render = nullptr;
+    m_repack.Clear();
   }
 
 private:
+  double ChooseRate(const KODI_VP_CONFIGURATION& configuration, VIDEO_PROCESSOR_OUTPUT output)
+  {
+    const double wanted = configuration.preferred_fps;
+    const double usual = configuration.fallback_fps;
+    static std::atomic<bool> notified{false};
+    output.fps = wanted;
+    if (SameRate(wanted, usual) || SameRate(GetDisplayFps(output), wanted))
+    {
+      notified = false;
+      return wanted;
+    }
+
+    // Twice the rate of a film, with each picture shown for as long as usual at 60 Hz
+    output.fps = usual;
+    m_repeat = configuration.repeat_fallback && SameRate(GetDisplayFps(output), usual);
+    kodi::Log(ADDON_LOG_WARNING, "no display mode for %.3f fps, using %.3f%s", wanted, usual,
+              m_repeat ? " with repeated pictures" : "");
+    if (!m_repeat && configuration.notify_fallback && !notified.exchange(true))
+      kodi::QueueFormattedNotification(QUEUE_WARNING,
+                                       kodi::addon::GetLocalizedString(30012).c_str(), wanted);
+    return usual;
+  }
+
+  // How far the decoder is ahead of the display
+  double GetAhead() const
+  {
+    const double shown = m_shownPts;
+    const double ahead =
+        shown != STREAM_NOPTS_VALUE && m_last ? m_last->pts - shown : 5.0 * m_period;
+    // The display still has the pictures of before a seek
+    return std::fabs(ahead) < 2.0 * STREAM_TIME_BASE ? ahead : 5.0 * m_period;
+  }
+
+  void Observe()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double interval =
+        std::chrono::duration<double, std::micro>(now - m_lastSubmit).count();
+    m_lastSubmit = now;
+    // Far enough ahead, it waits for the display instead of the other way round
+    const double ahead = GetAhead();
+    if (m_last && interval < STREAM_TIME_BASE / 2)
+      m_engine->observe_decode(m_prepare, interval, ahead < 5.0 * m_period, m_period);
+
+    m_ahead += ahead;
+    if (++m_observed < 240)
+      return;
+    kodi::Log(ADDON_LOG_INFO, "3D: skipped %u of %u disposable, ahead %.0f ms, decoding %.1f ms",
+              m_skipped, m_disposable, m_ahead / m_observed / 1000.0,
+              m_engine->decode_pace(m_prepare) / 1000.0);
+    m_skipped = m_disposable = m_observed = 0;
+    m_ahead = 0.0;
+  }
+
   std::shared_ptr<Source> Import(const VIDEO_PROCESSOR_PICTURE& picture)
   {
     auto source = std::make_shared<Source>();
@@ -282,6 +419,7 @@ private:
     source->frame.sync_cpu = Source::Sync;
 
     const auto& planes = picture.planes;
+    const int count = m_layout.joined ? 2 : 3;
     if (planes[0].dma_fd >= 0)
     {
       struct stat status = {};
@@ -290,32 +428,56 @@ private:
       auto& memory = m_memory[status.st_ino];
       if (!memory)
         memory = std::make_shared<Memory>(planes[0].dma_fd);
-      source->memory = memory;
-      for (int i = 0; i < 3; ++i)
+      const uint8_t* data[3] = {};
+      int strides[3] = {};
+      for (int i = 0; i < count; ++i)
       {
-        const size_t rows = m_info.height >> (i ? 1 : 0);
+        const size_t rows = m_layout.height >> (i ? 1 : 0);
         if (!memory->data || planes[i].dma_fd != planes[0].dma_fd || planes[i].stride <= 0 ||
             planes[i].dma_offset + planes[i].stride * rows > memory->size)
           return nullptr;
-        source->frame.planes[i] = {memory->data + planes[i].dma_offset, planes[i].stride,
-                                   memory->fd, planes[i].dma_offset};
+        data[i] = memory->data + planes[i].dma_offset;
+        strides[i] = planes[i].stride;
+        source->frame.planes[i] = {data[i], strides[i], memory->fd, planes[i].dma_offset};
       }
+      if (!m_layout.Differs())
+      {
+        source->memory = memory;
+        return source;
+      }
+      memory->Sync(true);
+      Copy(*source, data, strides);
+      memory->Sync(false);
       return source;
     }
 
-    source->copy.resize(static_cast<size_t>(m_info.width) * m_info.height * 3 / 2);
-    uint8_t* to = source->copy.data();
-    for (int i = 0; i < 3; ++i)
-    {
-      const int width = m_info.width >> (i ? 1 : 0);
-      const int rows = m_info.height >> (i ? 1 : 0);
-      if (!planes[i].data)
+    const uint8_t* const data[3] = {planes[0].data, planes[1].data, planes[2].data};
+    const int strides[3] = {planes[0].stride, planes[1].stride, planes[2].stride};
+    for (int i = 0; i < count; ++i)
+      if (!data[i])
         return nullptr;
-      source->frame.planes[i] = {to, width, -1, 0};
-      for (int y = 0; y < rows; ++y, to += width)
-        std::memcpy(to, planes[i].data + static_cast<ptrdiff_t>(y) * planes[i].stride, width);
-    }
+    Copy(*source, data, strides);
     return source;
+  }
+
+  void Copy(Source& source, const uint8_t* const (&data)[3], const int (&strides)[3]) const
+  {
+    const int width = m_info.width;
+    const int height = m_info.height;
+    source.copy.resize(static_cast<size_t>(width) * height * 3 / 2);
+    uint8_t* const to = source.copy.data();
+    AM9::Unpack(m_layout, data, strides, to);
+    source.frame.planes[0] = {to, width, -1, 0};
+    source.frame.planes[1] = {to + static_cast<size_t>(width) * height, width / 2, -1, 0};
+    source.frame.planes[2] = {source.frame.planes[1].data + static_cast<size_t>(width) * height / 4,
+                              width / 2, -1, 0};
+
+    // The motion of one view is enough when a decoder had to repeat it
+    source.duplicate = m_info.views == 2;
+    for (int y = 0; y < height && source.duplicate; y += 24)
+      source.duplicate =
+          std::memcmp(to + static_cast<size_t>(y) * width,
+                      to + static_cast<size_t>(y) * width + width / 2, width / 2) == 0;
   }
 
   KODI_VP_PAIR Describe(const Source& current, const Source& next) const
@@ -338,16 +500,25 @@ private:
     pair->engine = m_engine;
     pair->current = current.frame.serial;
     pair->next = next.frame.serial;
+    pair->periods = std::max(1L, std::lround((next.pts - current.pts) / m_period));
+    const bool duplicate = current.duplicate && next.duplicate;
+    if (duplicate)
+      pair->flags |= KODI_VP_DUPLICATE_VIEW;
+    // Two full views from the hardware. The engine then refines the motion on the pictures.
+    if (m_info.views == 2 && m_info.width > 1920 && next.memory)
+      pair->flags |= KODI_VP_DISPLAY_CLOCKED;
 
     KODI_VP_PREPARE_REQUEST request{};
     request.pair = Describe(current, next);
+    request.pair.flags = pair->flags;
     request.next_pts_us = m_nextPts;
     request.interval_us = m_interval;
     request.start_pts_us = current.pts;
     request.end_pts_us = next.pts;
 
     // The engine keeps what it needs of the current picture from when it was the next one
-    const bool read = !m_engine->prepare_reuses(m_prepare, pair->current, m_info.views);
+    const bool read =
+        !m_engine->prepare_reuses(m_prepare, pair->current, duplicate ? 1 : m_info.views);
     if (read)
       Source::Sync(&current, 1);
     Source::Sync(&next, 1);
@@ -366,22 +537,34 @@ private:
 
   const KODI_VP_API* const m_engine{Engine()};
   KODI_VP_STREAM_INFO m_info{};
+  AM9::Layout m_layout;
   uint64_t m_streamId{0};
   bool m_async{false};
+  bool m_repeat{false}; // show each picture of twice the rate of a film for longer
   double m_interval{0.0};
+  double m_period{0.0}; // of the source
 
   // decoder thread
   void* m_prepare{nullptr};
   std::map<ino_t, std::shared_ptr<Memory>> m_memory;
   std::shared_ptr<Source> m_last;
   double m_nextPts{0.0};
+  int m_lengthSize{-1};
+  double m_firstPts{STREAM_NOPTS_VALUE};
+  std::chrono::steady_clock::time_point m_lastSubmit;
+  unsigned int m_observed{0};
+  unsigned int m_disposable{0};
+  unsigned int m_skipped{0};
+  double m_ahead{0.0};
 
+  std::atomic<double> m_shownPts{STREAM_NOPTS_VALUE};
   std::mutex m_mutex;
   std::deque<std::shared_ptr<Source>> m_sources;
   std::deque<std::shared_ptr<Pair>> m_pairs;
 
   // render thread
   void* m_render{nullptr};
+  AM9::Repack m_repack;
   uint64_t m_outputId{0};
 };
 
@@ -391,9 +574,12 @@ public:
   ADDON_STATUS CreateInstance(const kodi::addon::IInstanceInfo& instance,
                               KODI_ADDON_INSTANCE_HDL& hdl) override
   {
-    if (!instance.IsType(ADDON_INSTANCE_VIDEOPROCESSOR))
+    if (instance.IsType(ADDON_INSTANCE_VIDEOPROCESSOR))
+      hdl = new CProcessor(instance);
+    else if (instance.IsType(ADDON_INSTANCE_VIDEOCODEC))
+      hdl = new CDecoder(instance);
+    else
       return ADDON_STATUS_NOT_IMPLEMENTED;
-    hdl = new CProcessor(instance);
     return ADDON_STATUS_OK;
   }
 };

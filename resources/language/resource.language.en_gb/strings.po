@@ -50,3 +50,7 @@ msgstr ""
 msgctxt "#30011"
 msgid "Automatic (2x for 3D, 60 fps for 2D)"
 msgstr ""
+
+msgctxt "#30012"
+msgid "MEMC: no %.3f Hz display mode, using 60 Hz. See refresh rate adjustment and whitelist."
+msgstr ""

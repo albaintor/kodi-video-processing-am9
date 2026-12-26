@@ -6,14 +6,27 @@ It is built for one of two interfaces, with the same engine and settings:
 
 | Interface | Host | Pictures |
 |---|---|---|
-| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, full or half side by side, and MVC, 8 bit up to 1080p |
-| ABI 3, of the first AM9 images | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean) | the same, top and bottom, and MVC decoded in software when needed |
+| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, side by side, top and bottom, and MVC, 8 bit up to 1080p for each view |
+| ABI 3, of the first AM9 images | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean) | the same |
 
 Pass `-DVP_KODI_DEVKIT=<directory of kodi/addon-instance/VideoProcessor.h>` to
 CMake for the first one (`src/AM9Kodi.cpp`). The host of the first one also
 gives 10 bit, HDR and 4K pictures, which the engine does not process yet: they
 are shown as without the add-on. The two builds have the same add-on id, and
 each installs only on its own host.
+
+With the first interface, the add-on also:
+
+- skips MVC pictures which neither view refers to, before they are decoded,
+  when the hardware falls behind the film;
+- decodes MVC in software (edge264-mvc) when the hardware does not deliver, as
+  a decoder of Kodi's own `kodi.binary.instance.videocodec` interface
+  (`src/AM9Decoder.h`). The host decides when;
+- uses twice the rate of the film only when Kodi has a display mode for it.
+  Otherwise it uses 60 Hz, for films with each picture of the doubled rate
+  shown longer, and tells the user when that is not possible either;
+- logs every ten seconds of 3D how many pictures were skipped and how far the
+  decoder is ahead (`3D: skipped ...`).
 
 `test-addon/` is a small add-on for the first interface without the engine, to
 see whether the pictures of a stream arrive: copy, blended interpolation,
