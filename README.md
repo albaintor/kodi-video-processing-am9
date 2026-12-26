@@ -6,7 +6,7 @@ It is built for one of two interfaces, with the same engine and settings:
 
 | Interface | Host | Pictures |
 |---|---|---|
-| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, side by side, top and bottom, and MVC, 8 bit up to 1080p for each view |
+| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, side by side, top and bottom, and MVC, 8 bit SDR, 23–30 fps, up to 1080p for each view |
 | ABI 3, of the first AM9 images | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean) | the same |
 
 Pass `-DVP_KODI_DEVKIT=<directory of kodi/addon-instance/VideoProcessor.h>` to
@@ -100,3 +100,18 @@ For the pinned edge264 source checkout, set `VP_MVC_ROOT` to also run the
 
 The test fixture is synthetic. Physical DMA-BUF/GPU import, NPU performance,
 Kodi installation and actual HDMI 3D cadence remain device-validation tasks.
+
+
+### Kodi adapter checks (1.0.0)
+
+Run `VP_KODI_DEVKIT=/path/to/kodi-dev-kit/include sh tests/run.sh` with
+the devkit from the image. This also builds the actual AM9Kodi adapter and
+calls it through Kodi's C function table with simulated settings and display.
+The tests cover 48 and 60 Hz, the strict 30 fps input ceiling, HDR rejection,
+per-eye width, NV12 top/bottom input and reset. The graphics tests run on
+EGL. Hardware performance and HDMI output require the target device.
+
+Every 240 inputs, `AM9 input` reports direct planar mappings, CPU copies,
+copied MiB and failures. Repacked inputs and software pictures reuse idle
+storage. The engine's `target` is a request. Compare it with the host's
+`Video processor` and `AML DRM` counters.

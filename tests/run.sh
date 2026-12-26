@@ -18,14 +18,17 @@ if echo 'int x;' | "${CXX}" -fno-gnu-unique -x c++ -fsyntax-only - 2>/dev/null; 
   "$extension/AM9Module.cpp" -o "$build/module.so" -Wl,-z,defs $VP_LIBS -ldl -pthread
 "${CXX}" -std=c++17 -O2 -Wall -Wextra $VP_INCLUDES -I"$include" -I"$tests" "$tests/check.cpp" \
   -o "$build/check" $VP_LIBS -ldl -pthread
-EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/first.log"
+EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" > "$build/first.log" || { cat "$build/first.log"; exit 1; }
+cat "$build/first.log"
 # The second start loads every program from the cache, a damaged file is rebuilt.
 if ls "$build"/cache/*.bin >/dev/null 2>&1; then
-  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/second.log"
+  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" > "$build/second.log" || { cat "$build/second.log"; exit 1; }
+  cat "$build/second.log"
   grep -q "compiled=[1-9]" "$build/first.log"
   ! grep -q "compiled=[1-9]" "$build/second.log"
   for file in "$build"/cache/*.bin; do printf damaged | dd of="$file" bs=1 seek=40 conv=notrunc 2>/dev/null; done
-  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" | tee "$build/third.log"
+  EGL_PLATFORM=surfaceless "$build/check" "$build/module.so" > "$build/third.log" || { cat "$build/third.log"; exit 1; }
+  cat "$build/third.log"
   ! grep -q "cached=[1-9]" "$build/third.log"
 else
   echo "No program binaries on this driver, cache not tested"
@@ -63,4 +66,11 @@ if [ -n "${VP_MVC_ROOT:-}" ]; then
     -o "$build/module-mvc.so" -Wl,-z,defs $VP_LIBS -ldl -pthread
   "$CXX" -std=c++17 -O2 -I"$include" -I"$tests" "$tests/mvc.cpp" -o "$build/mvc" -ldl -pthread
   "$build/mvc" "$build/module-mvc.so" "$VP_MVC_ROOT/tests/liveness/mvc_gop16_dpb_cavlc.264"
+fi
+
+if [ -n "${VP_KODI_DEVKIT:-}" ]; then
+  "$CXX" -std=c++17 -O2 -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES \
+    -I"$include" -I"$VP_KODI_DEVKIT" "$extension/AM9Module.cpp" "$tests/kodi.cpp" \
+    -o "$build/kodi" $VP_LIBS -ldl -pthread
+  "$build/kodi"
 fi

@@ -201,12 +201,12 @@ public:
             const double seconds=now-g.start;
             const double display=request.display_fps?request.display_fps():meta.targetFps;
             const auto produced=drawId-g.windowId;
-            ModuleLog(KODI_VP_INFO,"AM9 GLES level={} submitted/s={:.2f} interpolated/s={:.2f} gaps>25ms={} maxGap={:.1f}ms generated/s={:.2f} skipped={} display={:.3f}",
+            ModuleLog(KODI_VP_INFO,"AM9 GLES level={} submitted/s={:.2f} interpolated/s={:.2f} gaps>25ms={} maxGap={:.1f}ms generated/s={:.2f} skipped={} target={:.3f}",
                       quality,g.total/seconds,g.count/seconds,g.late,g.maxGap,
-                      double(produced)/seconds,produced>g.total?produced-g.total:0,display);
+                      double(produced)/seconds,produced>g.total?produced-g.total:0,meta.targetFps);
             if(meta.filmSteps)
-              ModuleLog(KODI_VP_INFO,"AM9 GLES 2x-repeat cached/s={:.2f} display={:.3f}",
-                        g.filmRepeats/seconds,display);
+              ModuleLog(KODI_VP_INFO,"AM9 GLES 2x-repeat cached/s={:.2f} target={:.3f}",
+                        g.filmRepeats/seconds,meta.targetFps);
             g.filmRepeats=0;
             if(clocked)
               ModuleLog(KODI_VP_INFO,"AM9 GLES MVC display-clock held={} redrawn={} raster={}x{} pair={}",

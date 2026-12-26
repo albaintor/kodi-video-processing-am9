@@ -18,7 +18,7 @@ bool Geometry(uint32_t format,uint32_t views,uint32_t layout,uint32_t width,
   return format==KODI_VP_I420 &&
          ((views==1 && layout==KODI_VP_LAYOUT_MONO) ||
           (views==2 && layout==KODI_VP_LAYOUT_SBS)) &&
-         width>=32 && width<=3840 && height>=32 && height<=1088 &&
+         width>=32 && width<=1920*views && height>=32 && height<=1088 &&
          !(width%(2*views)) && !(height%2) && quality>=1 && quality<=4;
 }
 bool Valid(const KODI_VP_PAIR& pair)
@@ -30,7 +30,7 @@ uint32_t SupportsStream(const KODI_VP_STREAM_INFO* stream) noexcept
 {
   return stream && Geometry(stream->format,stream->views,stream->layout,stream->width,
                             stream->height,stream->quality) &&
-         std::isfinite(stream->source_fps) && stream->source_fps>=23.0 && stream->source_fps<=30.1;
+         std::isfinite(stream->source_fps) && stream->source_fps>=23.0 && stream->source_fps<=30.0;
 }
 
 uint32_t Configure(const KODI_VP_STREAM_INFO* stream,const KODI_VP_SETTINGS* settings,

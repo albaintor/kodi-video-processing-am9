@@ -53,9 +53,6 @@ int32_t Setting(void*, const char* key, int32_t fallback)
   return kodi::addon::GetSettingInt(key, fallback);
 }
 
-// The engine asks for the rate of the display, which Kodi sets to the one of the output
-std::atomic<double> outputFps{0.0};
-
 // A buffer of the decoder. Kodi reuses a few of them, so they stay mapped.
 struct Memory
 {
@@ -126,13 +123,14 @@ struct Pair
   }
 };
 
+constexpr size_t HISTORY = 14;
+
 template<class Item>
 void Keep(std::deque<std::shared_ptr<Item>>& items, std::shared_ptr<Item> item)
 {
   // More than Kodi has between the decoder and the display: 16 outputs, two or more per picture
-  constexpr size_t COUNT = 14;
   items.push_back(std::move(item));
-  if (items.size() > COUNT)
+  if (items.size() > HISTORY)
     items.pop_front();
 }
 
@@ -178,7 +176,10 @@ public:
   bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
   {
     if (!m_engine || stream.graphics != VIDEO_PROCESSOR_GRAPHICS_GLES ||
-        stream.bit_depth != 8 || stream.fps <= 0.0 ||
+        stream.bit_depth != 8 || !std::isfinite(stream.fps) || stream.fps < 23.0 ||
+        stream.fps > 30.0 || stream.color.transfer == INPUTSTREAM_COLORTRC_SMPTE2084 ||
+        stream.color.transfer == INPUTSTREAM_COLORTRC_ARIB_STD_B67 ||
+        stream.width > 3840 || stream.height > 2176 ||
         (stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM && stream.height % 4 != 0))
       return false;
 
@@ -211,7 +212,8 @@ public:
     output.fps = m_info.target_fps;
     // The decoder is barely fast enough for two views, and the neural engine needs some time
     output.prefetch = m_info.views == 2 ? 6 : m_async ? 2 : 0;
-    outputFps = m_info.target_fps;
+    kodi::Log(ADDON_LOG_INFO, "AM9 MEMC source=%.3f target=%.3f views=%u per-eye=%ux%u",
+              stream.fps, output.fps, m_info.views, m_info.width / m_info.views, m_info.height);
 
     static std::atomic<uint64_t> streams{0};
     m_streamId = ++streams;
@@ -223,6 +225,15 @@ public:
     m_engine->prepare_reset(m_prepare);
     m_last.reset();
     m_memory.clear();
+    m_lengthSize = -1;
+    m_skipped = m_disposable = m_observed = 0;
+    m_ahead = 0;
+    m_lastSubmit = {};
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_pairs.clear();
+      m_sources.clear();
+    }
     m_firstPts = STREAM_NOPTS_VALUE;
     m_shownPts = STREAM_NOPTS_VALUE;
   }
@@ -259,7 +270,18 @@ public:
     std::shared_ptr<Source> last = std::move(m_last);
     std::shared_ptr<Source> source = Import(picture);
     if (!source)
+    {
+      if (++m_failed == 1)
+        kodi::Log(ADDON_LOG_WARNING, "AM9 MEMC source import failed, using original picture");
       return false;
+    }
+    if (++m_received == 240)
+    {
+      kodi::Log(ADDON_LOG_INFO, "AM9 input direct=%u copied=%u copy=%.2f MiB failed=%u",
+                m_received - m_copied, m_copied, double(m_copyBytes) / 1048576.0, m_failed);
+      m_received = m_copied = m_failed = 0;
+      m_copyBytes = 0;
+    }
     m_last = source;
 
     // Kodi shows pictures alone around a gap, unless one was skipped there
@@ -320,7 +342,7 @@ public:
     request.stream_id = m_streamId;
     request.output_id = request.presentation_id = ++m_outputId;
     request.target_fps = m_info.target_fps;
-    request.display_fps = []() -> double { return outputFps; };
+    // The API predicts a mode at Open. Only Kodi observes the applied mode.
     request.phase = pair->cut ? 0.0f : static_cast<float>(std::clamp(position, 0.0, 1.0));
     request.eye = KODI_VP_MONO;
     request.film_steps = m_repeat ? 2 * pair->periods : 0;
@@ -412,7 +434,17 @@ private:
 
   std::shared_ptr<Source> Import(const VIDEO_PROCESSOR_PICTURE& picture)
   {
+    // Recycle only an evicted, idle CPU buffer. Render may still own the oldest one.
     auto source = std::make_shared<Source>();
+    if (m_layout.Differs() || picture.planes[0].dma_fd < 0)
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      if (m_sources.size() >= HISTORY && m_sources.front().use_count() == 1)
+      {
+        source->copy.swap(m_sources.front()->copy);
+        m_sources.pop_front();
+      }
+    }
     source->pts = picture.pts;
     source->frame.serial = picture.id;
     source->frame.buffer = source.get();
@@ -433,7 +465,8 @@ private:
       for (int i = 0; i < count; ++i)
       {
         const size_t rows = m_layout.height >> (i ? 1 : 0);
-        if (!memory->data || planes[i].dma_fd != planes[0].dma_fd || planes[i].stride <= 0 ||
+        if (!memory->data || planes[i].dma_fd != planes[0].dma_fd || planes[i].dma_modifier != 0 ||
+            planes[i].stride < (i && !m_layout.joined ? m_layout.width / 2 : m_layout.width) ||
             planes[i].dma_offset + planes[i].stride * rows > memory->size)
           return nullptr;
         data[i] = memory->data + planes[i].dma_offset;
@@ -454,17 +487,19 @@ private:
     const uint8_t* const data[3] = {planes[0].data, planes[1].data, planes[2].data};
     const int strides[3] = {planes[0].stride, planes[1].stride, planes[2].stride};
     for (int i = 0; i < count; ++i)
-      if (!data[i])
+      if (!data[i] || std::abs(int64_t(strides[i])) < (i && !m_layout.joined ? m_layout.width / 2 : m_layout.width))
         return nullptr;
     Copy(*source, data, strides);
     return source;
   }
 
-  void Copy(Source& source, const uint8_t* const (&data)[3], const int (&strides)[3]) const
+  void Copy(Source& source, const uint8_t* const (&data)[3], const int (&strides)[3])
   {
     const int width = m_info.width;
     const int height = m_info.height;
     source.copy.resize(static_cast<size_t>(width) * height * 3 / 2);
+    ++m_copied;
+    m_copyBytes += source.copy.size();
     uint8_t* const to = source.copy.data();
     AM9::Unpack(m_layout, data, strides, to);
     source.frame.planes[0] = {to, width, -1, 0};
@@ -544,6 +579,8 @@ private:
   double m_interval{0.0};
   double m_period{0.0}; // of the source
 
+  unsigned m_received{}, m_copied{}, m_failed{};
+  uint64_t m_copyBytes{};
   // decoder thread
   void* m_prepare{nullptr};
   std::map<ino_t, std::shared_ptr<Memory>> m_memory;
