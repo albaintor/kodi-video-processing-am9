@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.16)
-project(video_processing_am9 VERSION 0.4.2 LANGUAGES C CXX)
+project(video_processing_am9 VERSION 0.4.3 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CheckCXXCompilerFlag)
 # A GNU unique symbol pins the library in the process: dlclose() keeps it and

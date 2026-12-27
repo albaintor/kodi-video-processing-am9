@@ -27,9 +27,9 @@ int main()
   s.graphics = VIDEO_PROCESSOR_GRAPHICS_GLES;
   s.layout = VIDEO_PROCESSOR_LAYOUT_PLANAR;
   s.bit_depth = 8;
-  s.width = 1920;
-  s.height = 1080;
-  s.fps = 24;
+  s.decoded.width = 1920;
+  s.decoded.height = 1080;
+  s.decoded.fps = 24;
   auto check = [&](double expected, bool submit = false) {
     KodiToAddonFuncTable_VideoProcessor calls{};
     AddonToKodiFuncTable_VideoProcessor callbacks{};
@@ -41,22 +41,23 @@ int main()
     instance.videoprocessor = &processor;
     kodi::addon::IInstanceInfo info(&instance);
     CProcessor addon(info);
-    VIDEO_PROCESSOR_OUTPUT out{s.width, s.height, s.stereo, s.fps, s.color, 0};
+    s.input = s.decoded;
+    VIDEO_PROCESSOR_OUTPUT out{s.input, 0};
     const bool opened = calls.open(&processor, &s, &out);
     assert(opened == (expected > 0));
     if (!opened)
       return;
-    assert(std::abs(out.fps - expected) < .001);
+    assert(std::abs(out.format.fps - expected) < .001);
     if (submit)
     {
-      std::vector<uint8_t> pixels(s.width * s.height * 3 / 2, 128);
+      std::vector<uint8_t> pixels(s.decoded.width * s.decoded.height * 3 / 2, 128);
       VIDEO_PROCESSOR_PICTURE frame{};
-      frame.planes[0] = {pixels.data(), int(s.width), -1, 0, 0};
-      frame.planes[1] = {pixels.data() + s.width * s.height, int(s.width), -1, 0, 0};
+      frame.planes[0] = {pixels.data(), int(s.decoded.width), -1, 0, 0};
+      frame.planes[1] = {pixels.data() + s.decoded.width * s.decoded.height, int(s.decoded.width), -1, 0, 0};
       for (int i = 0; i < 32; ++i)
       {
         frame.id = i + 1;
-        frame.pts = 1000000.0 * i / s.fps;
+        frame.pts = 1000000.0 * i / s.decoded.fps;
         assert(!calls.submit(&processor, &frame));
         if (i == 15)
           calls.reset(&processor);
@@ -76,29 +77,32 @@ int main()
   cadence = 0;
   for (double fps : {0., 22., 30.001, 48., 50., 60.})
   {
-    s.fps = fps;
+    s.decoded.fps = fps;
     check(0);
   }
-  s.fps = 30000. / 1001;
+  s.decoded.fps = 30000. / 1001;
   check(60000. / 1001);
-  s.fps = 30;
+  s.decoded.fps = 30;
   check(60);
+  s.index = 1; // the pictures of another add-on would be lost
+  check(0);
+  s.index = 0;
   s.bit_depth = 10;
   check(0);
   s.bit_depth = 8;
-  s.color.transfer = INPUTSTREAM_COLORTRC_SMPTE2084;
+  s.decoded.color.transfer = INPUTSTREAM_COLORTRC_SMPTE2084;
   check(0);
-  s.color.transfer = INPUTSTREAM_COLORTRC_ARIB_STD_B67;
+  s.decoded.color.transfer = INPUTSTREAM_COLORTRC_ARIB_STD_B67;
   check(0);
-  s.color.transfer = INPUTSTREAM_COLORTRC_BT709;
-  s.width = 3840;
+  s.decoded.color.transfer = INPUTSTREAM_COLORTRC_BT709;
+  s.decoded.width = 3840;
   check(0);
-  s.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
+  s.decoded.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
   check(60);
-  s.stereo = VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
+  s.decoded.stereo = VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
   s.layout = VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR;
-  s.width = 128;
-  s.height = 128;
+  s.decoded.width = 128;
+  s.decoded.height = 128;
   check(60, true);
   std::puts("Kodi adapter: stream selection, cadence, submit and reset passed");
 }

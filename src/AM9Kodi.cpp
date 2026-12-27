@@ -175,23 +175,30 @@ public:
 
   bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
   {
+    const VIDEO_PROCESSOR_FORMAT& source = stream.decoded;
     if (!m_engine || stream.graphics != VIDEO_PROCESSOR_GRAPHICS_GLES ||
-        stream.bit_depth != 8 || !std::isfinite(stream.fps) || stream.fps < 23.0 ||
-        stream.fps > 30.0 || stream.color.transfer == INPUTSTREAM_COLORTRC_SMPTE2084 ||
-        stream.color.transfer == INPUTSTREAM_COLORTRC_ARIB_STD_B67 ||
-        stream.width > 3840 || stream.height > 2176 ||
-        (stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM && stream.height % 4 != 0))
+        stream.bit_depth != 8 || !std::isfinite(source.fps) || source.fps < 23.0 ||
+        source.fps > 30.0 || source.color.transfer == INPUTSTREAM_COLORTRC_SMPTE2084 ||
+        source.color.transfer == INPUTSTREAM_COLORTRC_ARIB_STD_B67 ||
+        source.width > 3840 || source.height > 2176 ||
+        (source.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM && source.height % 4 != 0))
       return false;
+    // The engine renders from the decoded pictures
+    if (stream.index > 0)
+    {
+      kodi::Log(ADDON_LOG_WARNING, "AM9 MEMC has to be the first video processing add-on");
+      return false;
+    }
 
-    m_layout.width = stream.width;
-    m_layout.height = stream.height;
-    m_layout.stacked = stream.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
+    m_layout.width = source.width;
+    m_layout.height = source.height;
+    m_layout.stacked = source.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
     m_layout.joined = stream.layout == VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR;
 
     m_info = {};
-    m_info.views = stream.stereo == VIDEO_PROCESSOR_STEREO_NONE ? 1 : 2;
+    m_info.views = source.stereo == VIDEO_PROCESSOR_STEREO_NONE ? 1 : 2;
     m_info.layout = m_info.views == 2 ? KODI_VP_LAYOUT_SBS : KODI_VP_LAYOUT_MONO;
-    m_info.source_fps = stream.fps;
+    m_info.source_fps = source.fps;
     m_info.format = KODI_VP_I420;
     m_info.width = m_layout.EngineWidth();
     m_info.height = m_layout.EngineHeight();
@@ -209,11 +216,11 @@ public:
     m_async = m_engine->prepare_async(m_prepare) != 0;
     m_interval = STREAM_TIME_BASE / m_info.target_fps;
     m_period = STREAM_TIME_BASE / m_info.source_fps;
-    output.fps = m_info.target_fps;
+    output.format.fps = m_info.target_fps;
     // The decoder is barely fast enough for two views, and the neural engine needs some time
     output.prefetch = m_info.views == 2 ? 6 : m_async ? 2 : 0;
     kodi::Log(ADDON_LOG_INFO, "AM9 MEMC source=%.3f target=%.3f views=%u per-eye=%ux%u",
-              stream.fps, output.fps, m_info.views, m_info.width / m_info.views, m_info.height);
+              source.fps, output.format.fps, m_info.views, m_info.width / m_info.views, m_info.height);
 
     static std::atomic<uint64_t> streams{0};
     m_streamId = ++streams;
@@ -303,7 +310,7 @@ public:
   bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
               const VIDEO_PROCESSOR_TEXTURES* next,
               double position,
-              uintptr_t* output) override
+              VIDEO_PROCESSOR_TEXTURES& output) override
   {
     m_shownPts = current.pts + (next ? position * (next->pts - current.pts) : 0.0);
     if (!next)
@@ -361,14 +368,14 @@ public:
       return false;
     if (m_layout.Differs())
     {
-      if (m_repack.Run(m_layout, textures.ids, output))
+      if (m_repack.Run(m_layout, textures.ids, output.planes))
         return true;
       if (!m_repack.error.empty())
         kodi::Log(ADDON_LOG_ERROR, "repacking failed: %s", m_repack.error.c_str());
       m_repack.error.clear();
       return false;
     }
-    std::copy_n(textures.ids, 3, output);
+    std::copy_n(textures.ids, 3, output.planes);
     return true;
   }
 
@@ -386,7 +393,7 @@ private:
     const double wanted = configuration.preferred_fps;
     const double usual = configuration.fallback_fps;
     static std::atomic<bool> notified{false};
-    output.fps = wanted;
+    output.format.fps = wanted;
     if (SameRate(wanted, usual) || SameRate(GetDisplayFps(output), wanted))
     {
       notified = false;
@@ -394,7 +401,7 @@ private:
     }
 
     // Twice the rate of a film, with each picture shown for as long as usual at 60 Hz
-    output.fps = usual;
+    output.format.fps = usual;
     m_repeat = configuration.repeat_fallback && SameRate(GetDisplayFps(output), usual);
     kodi::Log(ADDON_LOG_WARNING, "no display mode for %.3f fps, using %.3f%s", wanted, usual,
               m_repeat ? " with repeated pictures" : "");

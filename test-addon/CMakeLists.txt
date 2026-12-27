@@ -14,7 +14,7 @@ add_custom_target(videoprocessor-test-zip
   COMMAND ${CMAKE_COMMAND} -E rm -rf "${TEST_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/${TEST_ID}" "${TEST_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:videoprocessor-test>" "${CMAKE_CURRENT_BINARY_DIR}/addon.xml" "${TEST_DIR}/"
-  COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_BINARY_DIR}/${TEST_ID}-0.1.0-${VP_ADDON_PLATFORM}.zip" --format=zip ${TEST_ID}
+  COMMAND ${CMAKE_COMMAND} -E tar cf "${CMAKE_BINARY_DIR}/${TEST_ID}-0.2.0-${VP_ADDON_PLATFORM}.zip" --format=zip ${TEST_ID}
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
   DEPENDS videoprocessor-test
   VERBATIM)

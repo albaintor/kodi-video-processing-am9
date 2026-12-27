@@ -307,15 +307,20 @@ public:
     glBufferData(GL_ARRAY_BUFFER, sizeof(corners), corners, GL_STATIC_DRAW);
 
     m_ready = m_process && m_measure;
-    for (int i = 0; i < m_planes; ++i)
-      m_ready = m_ready && m_targets[i].Create(output.width >> (i ? 1 : 0), output.height >> (i ? 1 : 0), deep);
+    const VIDEO_PROCESSOR_FORMAT& format = output.format;
+    for (auto& targets : m_targets)
+      for (int i = 0; i < m_planes; ++i)
+        m_ready = m_ready && targets[i].Create(format.width >> (i ? 1 : 0), format.height >> (i ? 1 : 0), deep);
     m_ready = m_ready && m_grid.Create(16, 16, es3) && m_measured[0].Create(1, 1, es3) &&
               m_measured[1].Create(1, 1, es3);
   }
 
   ~CGles() override
   {
-    for (Target* target : {&m_targets[0], &m_targets[1], &m_targets[2], &m_measured[0], &m_measured[1], &m_grid})
+    for (auto& targets : m_targets)
+      for (Target& target : targets)
+        target.Delete();
+    for (Target* target : {&m_measured[0], &m_measured[1], &m_grid})
       target->Delete();
     glDeleteProgram(m_process);
     glDeleteProgram(m_measure);
@@ -380,11 +385,13 @@ public:
     Uniform("marker", p.marker);
     glUniform2f(glGetUniformLocation(m_program, "texel"), p.texel[0], p.texel[1]);
     glUniform3f(glGetUniformLocation(m_program, "range"), p.range[0], p.range[1], p.range[2]);
+    // The previous picture stays, an add-on after this one may need both
+    m_picture = 1 - m_picture;
     for (int i = 0; i < m_planes; ++i)
     {
       Uniform("plane", float(i));
-      Fill(m_targets[i]);
-      output[i] = m_targets[i].texture;
+      Fill(m_targets[m_picture][i]);
+      output[i] = m_targets[m_picture][i].texture;
     }
     if (const GLenum error = glGetError(); error != GL_NO_ERROR && !m_error++)
       kodi::Log(ADDON_LOG_ERROR, "GL error 0x%x", error);
@@ -417,7 +424,8 @@ private:
   const int m_planes;
   bool m_ready{false};
   GLuint m_process{0}, m_measure{0}, m_corners{0}, m_program{0};
-  Target m_targets[3], m_grid, m_measured[2];
+  Target m_targets[2][3], m_grid, m_measured[2];
+  int m_picture{0};
   int m_latest{0};
   uint64_t m_lastMeasured{0};
   unsigned long m_error{0};

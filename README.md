@@ -6,7 +6,7 @@ It is built for one of two interfaces, with the same engine and settings:
 
 | Interface | Host | Pictures |
 |---|---|---|
-| `kodi.videoprocessor` 1.0.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, side by side, top and bottom, and MVC, 8 bit SDR, 23–30 fps, up to 1080p for each view |
+| `kodi.videoprocessor` 1.1.0, proposed to Kodi ([xbmc/xbmc#31680](https://github.com/xbmc/xbmc/pull/31680)) | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processor) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processor), or any Kodi with that interface | 2D, side by side, top and bottom, and MVC, 8 bit SDR, 23–30 fps, up to 1080p for each view |
 | ABI 3, of the first AM9 images | [CoreELEC](https://github.com/albaintor/CoreELEC/tree/am9-video-processing-test-lean) and its [Kodi](https://github.com/albaintor/xbmc-corelec/tree/am9-video-processing-api-lean) | the same |
 
 Pass `-DVP_KODI_DEVKIT=<directory of kodi/addon-instance/VideoProcessor.h>` to
@@ -28,9 +28,14 @@ With the first interface, the add-on also:
 - logs every ten seconds of 3D how many pictures were skipped and how far the
   decoder is ahead (`3D: skipped ...`).
 
+Version 1.1.0 of the first interface lets several add-ons process a video one after
+another. The engine renders from the decoded pictures, not from those of another
+add-on, so it only works as the first one: choose it in Settings > Player >
+Videos > First video processing add-on.
+
 `test-addon/` is a small add-on for the first interface without the engine, to
 see whether the pictures of a stream arrive: copy, blended interpolation,
-upscaling and tone mapping, in any format.
+upscaling and tone mapping, in any format and at any place of a chain.
 
 The rest of this page is about the engine and the ABI 3.
 
@@ -102,7 +107,7 @@ The test fixture is synthetic. Physical DMA-BUF/GPU import, NPU performance,
 Kodi installation and actual HDMI 3D cadence remain device-validation tasks.
 
 
-### Kodi adapter checks (1.0.0)
+### Kodi adapter checks (1.1.0)
 
 Run `VP_KODI_DEVKIT=/path/to/kodi-dev-kit/include sh tests/run.sh` with
 the devkit from the image. This also builds the actual AM9Kodi adapter and

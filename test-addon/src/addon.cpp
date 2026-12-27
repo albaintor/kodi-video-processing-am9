@@ -47,15 +47,25 @@ public:
 
   bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) override
   {
-    const VIDEO_PROCESSOR_COLOR& color = stream.color;
+    const VIDEO_PROCESSOR_FORMAT& input = stream.input;
+    const VIDEO_PROCESSOR_COLOR& color = input.color;
+    const VIDEO_PROCESSOR_DISPLAY& display = stream.display;
     kodi::Log(ADDON_LOG_INFO,
-              "source %s %ux%u, %u bit %s, %.3f fps, 3D %d, matrix %d, range %d, primaries %d, "
-              "transfer %d, %.0f cd/m2, MaxCLL %u; display %ux%u at %.3f Hz, HDR %s",
-              stream.codec, stream.width, stream.height, stream.bit_depth,
-              stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR ? "planar" : "semi-planar", stream.fps,
-              stream.stereo, color.space, color.range, color.primaries, color.transfer,
-              color.max_luminance, color.max_cll, stream.display.width, stream.display.height,
-              stream.display.fps, stream.display.hdr ? "yes" : "no");
+              "add-on %u of the chain: source %s (%zu bytes of extra data) %ux%u, %u bit %s, "
+              "%.3f fps, 3D %d, matrix %d, range %d, primaries %d, transfer %d, %.4f to %.0f cd/m2, "
+              "MaxCLL %u, MaxFALL %u",
+              stream.index + 1, stream.codec, stream.extra_data_size, input.width, input.height,
+              stream.bit_depth,
+              stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR ? "planar" : "semi-planar", input.fps,
+              input.stereo, color.space, color.range, color.primaries, color.transfer,
+              color.mastering.luminance_min, color.mastering.luminance_max, color.max_cll,
+              color.max_fall);
+    kodi::Log(ADDON_LOG_INFO,
+              "decoded %ux%u at %.3f fps; display %ux%u at %.3f Hz, HDR %s, %.4f to %.0f cd/m2, "
+              "average %.0f",
+              stream.decoded.width, stream.decoded.height, stream.decoded.fps, display.width,
+              display.height, display.fps, display.hdr ? "yes" : "no", display.min_luminance,
+              display.max_luminance, display.max_average_luminance);
 #if defined(_WIN32)
     if (stream.graphics != VIDEO_PROCESSOR_GRAPHICS_D3D11)
 #else
@@ -72,41 +82,45 @@ public:
     m_split = kodi::addon::GetSettingBoolean("split", false);
     m_hlg = color.transfer == INPUTSTREAM_COLORTRC_ARIB_STD_B67;
 
-    if (m_mode == INTERPOLATION && stream.fps > 0.0)
+    if (m_mode == INTERPOLATION && input.fps > 0.0)
     {
-      const bool ntsc = std::fabs(stream.fps * 1.001 - std::round(stream.fps * 1.001)) < 0.002;
-      output.fps = kodi::addon::GetSettingInt("rate", 0) == 0 ? 2.0 * stream.fps
-                                                              : (ntsc ? 60000.0 / 1001.0 : 60.0);
+      if (input.fps != stream.decoded.fps)
+      {
+        kodi::Log(ADDON_LOG_INFO, "interpolation: an add-on before has changed the rate");
+        return false;
+      }
+      const bool ntsc = std::fabs(input.fps * 1.001 - std::round(input.fps * 1.001)) < 0.002;
+      output.format.fps = kodi::addon::GetSettingInt("rate", 0) == 0
+                              ? 2.0 * input.fps
+                              : (ntsc ? 60000.0 / 1001.0 : 60.0);
     }
-    if (m_mode == UPSCALING && stream.display.width > stream.width &&
-        stream.display.height > stream.height)
+    if (m_mode == UPSCALING && display.width > input.width && display.height > input.height)
     {
-      const double factor = std::min(double(stream.display.width) / stream.width,
-                                     double(stream.display.height) / stream.height);
-      output.width = unsigned(stream.width * factor) & ~1u;
-      output.height = unsigned(stream.height * factor) & ~1u;
+      const double factor = std::min(double(display.width) / input.width,
+                                     double(display.height) / input.height);
+      output.format.width = unsigned(input.width * factor) & ~1u;
+      output.format.height = unsigned(input.height * factor) & ~1u;
     }
     if (m_mode == TONE_MAPPING)
     {
       if (color.transfer != INPUTSTREAM_COLORTRC_SMPTE2084 && !m_hlg)
       {
-        kodi::Log(ADDON_LOG_INFO, "tone mapping: the source is not HDR, copied instead");
-        m_mode = COPY;
+        kodi::Log(ADDON_LOG_INFO, "tone mapping: the source is not HDR");
+        return false;
       }
-      else
-      {
-        output.color.space = INPUTSTREAM_COLORSPACE_BT709;
-        output.color.primaries = INPUTSTREAM_COLORPRIMARY_BT709;
-        output.color.transfer = INPUTSTREAM_COLORTRC_BT709;
-        output.color.max_luminance = output.color.min_luminance = 0.0f;
-        output.color.max_cll = output.color.max_fall = 0;
-      }
+      VIDEO_PROCESSOR_COLOR mapped = {};
+      mapped.space = INPUTSTREAM_COLORSPACE_BT709;
+      mapped.range = color.range;
+      mapped.primaries = INPUTSTREAM_COLORPRIMARY_BT709;
+      mapped.transfer = INPUTSTREAM_COLORTRC_BT709;
+      output.format.color = mapped;
     }
     output.prefetch = 3;
     m_output = output;
     kodi::Log(ADDON_LOG_INFO,
               "mode %d, output %ux%u, %.3f fps, transfer %d; Kodi would set the display to %.3f Hz",
-              m_mode, output.width, output.height, output.fps, output.color.transfer,
+              m_mode, output.format.width, output.format.height, output.format.fps,
+              output.format.color.transfer,
               GetDisplayFps(output));
     m_worker = std::thread(&CProcessor::Work, this);
     return true;
@@ -150,10 +164,10 @@ public:
   bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
               const VIDEO_PROCESSOR_TEXTURES* next,
               double position,
-              uintptr_t* output) override
+              VIDEO_PROCESSOR_TEXTURES& output) override
   {
     const double start = Milliseconds();
-    const bool rendered = m_mode != ORIGINAL && Draw(current, next, position, output);
+    const bool rendered = m_mode != ORIGINAL && Draw(current, next, position, output.planes);
     Report(current, next, position, Milliseconds() - start);
     return rendered;
   }
@@ -172,7 +186,7 @@ private:
     unsigned long sum = 0;
     if (luma.data)
       for (unsigned int i = 0; i < 64; ++i)
-        sum += luma.data[size_t(luma.stride) * (m_stream.height * i / 64) + luma.stride / 128 * i +
+        sum += luma.data[size_t(luma.stride) * (m_stream.decoded.height * i / 64) + luma.stride / 128 * i +
                          (m_stream.bit_depth > 8 ? 1 : 0)];
     return sum;
   }
@@ -220,11 +234,11 @@ private:
     p.hlg = m_hlg ? 1.0f : 0.0f;
     p.split = m_split ? 1.0f : 0.0f;
     p.restart = m_restart.exchange(false) ? 1.0f : 0.0f;
-    p.texel[0] = 1.0f / m_stream.width;
-    p.texel[1] = 1.0f / m_stream.height;
+    p.texel[0] = 1.0f / m_stream.input.width;
+    p.texel[1] = 1.0f / m_stream.input.height;
 
     const float unit = float(1 << (m_stream.bit_depth - 8)) / float((1 << m_stream.bit_depth) - 1);
-    const bool full = m_stream.color.range == INPUTSTREAM_COLORRANGE_FULLRANGE;
+    const bool full = m_stream.input.color.range == INPUTSTREAM_COLORRANGE_FULLRANGE;
     p.range[0] = full ? 0.0f : 16 * unit;
     p.range[1] = full ? 1.0f : 219 * unit;
     p.range[2] = full ? 1.0f : 224 * unit;
@@ -265,7 +279,7 @@ private:
               "%.1f outputs/s (expected %.1f), %.1f sources/s, single %lu, out of order %lu, "
               "CPU %.2f ms (max %.2f), luma sum %lu, packets %lu (%lu kB), kept %lu of which "
               "changed %lu",
-              (m_rendered - m_renderedBefore) / seconds, m_output.fps,
+              (m_rendered - m_renderedBefore) / seconds, m_output.format.fps,
               (submitted - m_submittedBefore) / seconds, m_unpaired, m_backwards,
               m_duration / double(m_rendered - m_renderedBefore), m_longest, m_sum.load(),
               m_packets.load(), m_bytes.load() / 1024, m_kept.load(), m_changed.load());
