@@ -19,6 +19,8 @@ With the first interface, the add-on also:
 
 - skips MVC pictures which neither view refers to, before they are decoded,
   when the hardware falls behind the film;
+- gives the hardware decoder the first place in the memory while it plays 3D
+  (`/sys/class/aml_ddr/priority`), and puts the previous value back;
 - decodes MVC in software (edge264-mvc) when the hardware does not deliver, as
   a decoder of Kodi's own `kodi.binary.instance.videocodec` interface
   (`src/AM9Decoder.h`). The host decides when;
