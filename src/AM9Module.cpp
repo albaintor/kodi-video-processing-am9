@@ -338,15 +338,22 @@ void RenderDestroy(void* context) noexcept
   delete renderer;
 }
 
-uint32_t Render(void* context,const KODI_VP_RENDER_REQUEST* request,
-                KODI_VP_TEXTURES* textures) noexcept
+uint32_t RenderInternal(void* context,const KODI_VP_RENDER_REQUEST* request,
+                        KODI_VP_TEXTURES* textures,const uint32_t* current,
+                        const uint32_t* future) noexcept
 {
   if(!request || !textures || !Valid(request->pair) ||
      !Planes(request->pair,request->pair.current) || !Planes(request->pair,request->pair.future) ||
      !std::isfinite(request->phase) || request->phase<0 || request->phase>1)
     return 0;
-  try { return static_cast<AM9::RenderBackend*>(context)->Render(*request,*textures); }
+  try { return static_cast<AM9::RenderBackend*>(context)->Render(*request,*textures,current,future); }
   catch(...) { return 0; }
+}
+
+uint32_t Render(void* context,const KODI_VP_RENDER_REQUEST* request,
+                KODI_VP_TEXTURES* textures) noexcept
+{
+  return RenderInternal(context,request,textures,nullptr,nullptr);
 }
 
 #ifndef AM9_MODULE_NAME
@@ -357,6 +364,15 @@ const KODI_VP_API api{KODI_VP_ABI_VERSION,sizeof(KODI_VP_API),AM9_MODULE_NAME,
   PacketDisposable,ObserveDecode,DecodePace,SkipPacket,SkippedBetween,DecoderOpen,DecoderFeed,DecoderEnd,DecoderPeek,DecoderPop,
   PrepareReuses,PrepareSubmit,FieldRelease,
   RenderCreate,RenderClear,RenderDestroy,Render};
+}
+
+// Used only by the Kodi wrapper linked into this same library. Do not change
+// either the public Kodi API or the standalone ABI 3.
+uint32_t AM9RenderHostTextures(void* context,const KODI_VP_RENDER_REQUEST* request,
+                               KODI_VP_TEXTURES* textures,const uint32_t* current,
+                               const uint32_t* future) noexcept
+{
+  return RenderInternal(context,request,textures,current,future);
 }
 
 extern "C" __attribute__((visibility("default")))

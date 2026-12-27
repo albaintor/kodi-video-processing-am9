@@ -74,3 +74,9 @@ if [ -n "${VP_KODI_DEVKIT:-}" ]; then
     -o "$build/kodi" $VP_LIBS -ldl -pthread
   "$build/kodi"
 fi
+
+# Private in-process bridge, without changing the standalone module ABI.
+"$CXX" -std=c++17 -O2 -fvisibility=hidden -DFMT_HEADER_ONLY $VP_INCLUDES \
+  -I"$include" "$extension/AM9Module.cpp" "$tests/borrowed.cpp" \
+  -o "$build/borrowed" $VP_LIBS -ldl -pthread
+EGL_PLATFORM=surfaceless "$build/borrowed"

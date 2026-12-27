@@ -31,6 +31,9 @@
 #include <unistd.h>
 
 extern "C" const KODI_VP_API* kodi_video_processor_query(const KODI_VP_HOST* host) noexcept;
+uint32_t AM9RenderHostTextures(void* context, const KODI_VP_RENDER_REQUEST* request,
+                               KODI_VP_TEXTURES* textures, const uint32_t* current,
+                               const uint32_t* future) noexcept;
 
 namespace
 {
@@ -190,6 +193,9 @@ public:
       return false;
     }
 
+    m_originalFrames = access("/storage/.config/am9-original-frames", F_OK) == 0;
+    m_useHostTextures = access("/storage/.config/am9-dmabuf-no-egl", F_OK) != 0 &&
+                       access("/storage/.config/am9-no-host-textures", F_OK) != 0;
     m_layout.width = source.width;
     m_layout.height = source.height;
     m_layout.stacked = source.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
@@ -313,7 +319,7 @@ public:
               VIDEO_PROCESSOR_TEXTURES& output) override
   {
     m_shownPts = current.pts + (next ? position * (next->pts - current.pts) : 0.0);
-    if (!next)
+    if (!next || m_originalFrames)
       return false;
 
     std::shared_ptr<Source> first;
@@ -355,6 +361,23 @@ public:
     if (clocked && request.phase >= 0.999f)
       request.pair.flags |= KODI_VP_HELD;
     request.eye = KODI_VP_MONO;
+    // Only the unmodified planar SBS DMA path has exactly the same texture
+    // layout and sample scale as the module's source representation.
+    uint32_t currentTextures[3]{}, futureTextures[3]{};
+    if (clocked && m_useHostTextures && !m_layout.Differs() &&
+        first->memory && second->memory && current.scale == 1.0f && next->scale == 1.0f)
+    {
+      for (int i = 0; i < 3; ++i)
+      {
+        currentTextures[i] = static_cast<uint32_t>(current.planes[i]);
+        futureTextures[i] = static_cast<uint32_t>(next->planes[i]);
+      }
+      if (!m_reportHostTextures)
+      {
+        kodi::Log(ADDON_LOG_INFO, "AM9 MVC using Kodi's planar GLES textures (single DMA-BUF import)");
+        m_reportHostTextures = true;
+      }
+    }
     request.film_steps = m_repeat ? 2 * pair->periods : 0;
     if (request.phase > 0.025f)
     {
@@ -364,7 +387,8 @@ public:
     }
 
     KODI_VP_TEXTURES textures{};
-    if (!m_engine->render(m_render, &request, &textures) || textures.layout != m_info.layout)
+    if (!AM9RenderHostTextures(m_render, &request, &textures, currentTextures, futureTextures) ||
+        textures.layout != m_info.layout)
       return false;
     if (m_layout.Differs())
     {
@@ -585,6 +609,9 @@ private:
   AM9::Layout m_layout;
   uint64_t m_streamId{0};
   bool m_async{false};
+  bool m_originalFrames{false};
+  bool m_useHostTextures{true};
+  bool m_reportHostTextures{false};
   bool m_repeat{false}; // show each picture of twice the rate of a film for longer
   double m_interval{0.0};
   double m_period{0.0}; // of the source

@@ -75,8 +75,10 @@ struct Tex
 {
   GLuint id{};
   int w{},h{};
+  bool borrowed{};
   void Init(int width,int height,GLenum format,GLenum filter=GL_LINEAR,const void* data=nullptr,GLenum type=GL_HALF_FLOAT)
   {
+    if(borrowed)Clear();
     w=width; h=height;
     if(!id) glGenTextures(1,&id);
     glBindTexture(GL_TEXTURE_2D,id);
@@ -89,7 +91,14 @@ struct Tex
     else glTexImage2D(GL_TEXTURE_2D,0,format,w,h,0,format==GL_R8?GL_RED:GL_RGBA,
                  half?type:GL_UNSIGNED_BYTE,data);
   }
-  void Clear(){if(id) glDeleteTextures(1,&id);id=0;}
+  void Clear(){if(id && !borrowed) glDeleteTextures(1,&id);id=0;borrowed=false;}
+  void Borrow(GLuint texture)
+  {
+    if(id==texture && borrowed)return;
+    Clear();
+    id=texture;
+    borrowed=true;
+  }
 };
 
 // Linked programs, kept next to the add-on. The driver compiles on the render

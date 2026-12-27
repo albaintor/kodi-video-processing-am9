@@ -90,6 +90,7 @@ struct GPU
     uint8_t* plane[3]{};
     int stride[3]{};
     int fd{-1},offset[3]{};
+    GLuint texture[3]{};
     void* buffer{};
     void (*sync)(void*,bool){};
   };
@@ -818,10 +819,22 @@ void main(){
 
   bool Upload(int slot,const Frame& frame)
   {
-    if(keys[slot]==frame.serial)return true;
+    // Kodi has imported the same DMA-BUF already. Avoid a second EGL
+    // binding and the associated cache/lifetime hazards on Mali.
+    if(frame.texture[0] && frame.texture[1] && frame.texture[2])
+    {
+      dma.Retire(slot);
+      for(int p=0;p<3;++p)src[slot][p].Borrow(frame.texture[p]);
+      keys[slot]=frame.serial;
+      return true;
+    }
+    const bool wasBorrowed=src[slot][0].borrowed;
+    if(keys[slot]==frame.serial && !wasBorrowed)return true;
     Timings::Scope upload(times,0);
     glActiveTexture(GL_TEXTURE0);
     const bool replacing=dma.live[slot]>=0;
+    if(wasBorrowed)
+      for(auto& t:src[slot])t.Init(t.w,t.h,GL_R8);
     dma.Retire(slot);
     if(!skipImport && dma.Bind(slot,frame.fd,frame.offset,frame.stride,src[slot],replacing))
     {
@@ -932,6 +945,7 @@ void main(){
       for(int p=0;p<3;p++)ids[p]=src[i][p].id;
       for(int p=1;p<3;p++)
       {
+        if(src[i][p].borrowed)continue;
         glBindTexture(GL_TEXTURE_2D,ids[p]);
         glTexParameteri(GL_TEXTURE_2D,p==1?GL_TEXTURE_SWIZZLE_G:GL_TEXTURE_SWIZZLE_A,GL_RED);
       }

@@ -18,7 +18,8 @@ public:
     if(m_am9)m_am9->Clear();
     m_am9Fallback=false;
   }
-  bool Render(const KODI_VP_RENDER_REQUEST& request,KODI_VP_TEXTURES& textures)
+  bool Render(const KODI_VP_RENDER_REQUEST& request,KODI_VP_TEXTURES& textures,
+              const uint32_t* currentTextures=nullptr,const uint32_t* futureTextures=nullptr)
   {
     const auto flags=request.pair.flags;
     const bool clocked=(flags & KODI_VP_DISPLAY_CLOCKED)!=0;
@@ -81,7 +82,7 @@ public:
       m_am9->gridH=aligned?adla->gridH:0;
       m_am9->pan=adla->pan;
     }
-    auto frame = [](const KODI_VP_FRAME& source)
+    auto frame = [](const KODI_VP_FRAME& source,const uint32_t* textures)
     {
       GPU::Frame f;
       f.serial=source.serial;
@@ -95,6 +96,7 @@ public:
       f.fd=source.planes[0].dma_fd;
       for(int p=0;p<3;++p)
       {
+        f.texture[p]=textures?textures[p]:0;
         f.plane[p]=const_cast<uint8_t*>(source.planes[p].data);
         f.stride[p]=source.planes[p].stride;
         f.offset[p]=source.planes[p].offset;
@@ -119,7 +121,8 @@ public:
       }
       // At the end of an interval, present B unchanged. Never extrapolate
       // an expired field or cross a scene cut while waiting for the next pair.
-      const auto first=endpoint?frame(request.pair.future):frame(request.pair.current);
+      const auto first=endpoint?frame(request.pair.future,futureTextures):
+                                frame(request.pair.current,currentTextures);
       // Only consecutive native endpoints may bypass Render. No retained
       // decoder buffers. Clear() invalidates the cache with the textures.
       const bool nativeFilm=meta.filmSteps && !meta.cut && synthesis==0.f &&
@@ -130,7 +133,7 @@ public:
       if(repeat)
         std::copy_n(m_am9->filmIds,3,ids);
       else
-        ok=m_am9->Render(first,frame(request.pair.future),
+        ok=m_am9->Render(first,frame(request.pair.future,futureTextures),
                          int(request.pair.width),int(request.pair.height),meta.views,quality,synthesis,
                          m_modelPath.c_str(),ids);
       if(ok && m_am9->setupMs>0.)
