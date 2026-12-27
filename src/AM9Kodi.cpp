@@ -343,7 +343,10 @@ public:
     request.output_id = request.presentation_id = ++m_outputId;
     request.target_fps = m_info.target_fps;
     // The API predicts a mode at Open. Only Kodi observes the applied mode.
-    request.phase = pair->cut ? 0.0f : static_cast<float>(std::clamp(position, 0.0, 1.0));
+    const bool clocked = (pair->flags & KODI_VP_DISPLAY_CLOCKED) != 0;
+    request.phase = pair->cut && !clocked ? 0.0f : static_cast<float>(std::clamp(position, 0.0, 1.0));
+    if (clocked && request.phase >= 0.999f)
+      request.pair.flags |= KODI_VP_HELD;
     request.eye = KODI_VP_MONO;
     request.film_steps = m_repeat ? 2 * pair->periods : 0;
     if (request.phase > 0.025f)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "../src/AM9Repack.h"
 #include "VideoProcessingRegistry.h"
 
 #include <EGL/egl.h>
@@ -116,6 +117,30 @@ int main(int argc,char** argv)
   const auto context=eglCreateContext(display,config,EGL_NO_CONTEXT,contextAttr);
   CHECK(surface!=EGL_NO_SURFACE && context!=EGL_NO_CONTEXT);
   CHECK(eglMakeCurrent(display,surface,surface,context));
+
+  // The stereo output must keep a separate destination for the previous draw.
+  {
+    AM9::Layout tab{64,64,true,false};
+    AM9::Tex input[3];
+    for(int p=0;p<3;++p)
+    {
+      const int w=tab.EngineWidth()>>(p!=0),h=tab.EngineHeight()>>(p!=0);
+      std::vector<uint8_t> pixels(w*h,128);
+      input[p].Init(w,h,GL_R8,GL_LINEAR,pixels.data());
+    }
+    const uint32_t ids[]={input[0].id,input[1].id,input[2].id};
+    uintptr_t first[3]{},second[3]{},third[3]{};
+    AM9::Repack repack;
+    CHECK(repack.Run(tab,ids,first));
+    CHECK(repack.Run(tab,ids,second));
+    CHECK(repack.Run(tab,ids,third));
+    for(int p=0;p<3;++p)
+      CHECK(first[p] && second[p] && first[p]!=second[p] && first[p]==third[p]);
+    repack.Clear();
+    for(auto& texture:input)texture.Clear();
+    CHECK(glGetError()==GL_NO_ERROR);
+    std::puts("Stereo repack targets alternate across refreshes");
+  }
 
   Frame a(1,128,64,32,220,2),b(2,128,64,48,204,2);
   KODI_VP_RENDER_REQUEST request{};

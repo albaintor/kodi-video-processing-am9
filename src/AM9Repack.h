@@ -55,7 +55,8 @@ inline void Unpack(const Layout& l,const uint8_t* const from[3],const int stride
 class Repack
 {
   Pass pass;
-  Tex planes[3];
+  Tex targets[2][3];
+  unsigned writeIndex{};
   GLuint fbo{};
   bool failed{};
 public:
@@ -63,7 +64,8 @@ public:
   void Clear()
   {
     pass.Clear();
-    for(auto& plane:planes)plane.Clear();
+    for(auto& target:targets)for(auto& plane:target)plane.Clear();
+    writeIndex=0;
     if(fbo)glDeleteFramebuffers(1,&fbo);
     fbo=0;
     failed=false;
@@ -92,6 +94,11 @@ void main(){
  second=vec4(y);
 })",error)){failed=true;return false;}
       glGenFramebuffers(1,&fbo);
+    }
+    // Alternate targets so Kodi never samples the texture being repacked.
+    auto& planes=targets[writeIndex^=1];
+    if(!planes[0].id)
+    {
       glActiveTexture(GL_TEXTURE0);
       planes[0].Init(l.width,l.height,GL_R8);
       planes[1].Init(l.width/2,l.height/2,l.joined?GL_RGBA8:GL_R8);
