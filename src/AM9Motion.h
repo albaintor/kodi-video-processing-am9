@@ -57,6 +57,8 @@ class MVCSkip
   std::vector<double> pending;           // skipped, not yet passed by the output
   double first{-1.0}, recent{-1.0e18};
   double pace{};                         // decoding time of a pair
+  // Before it is known. Too low costs seconds of late pairs at the start, too
+  // high a few pictures more.
 public:
   // A seek does not change the speed of the decoder.
   void Clear()
@@ -71,7 +73,7 @@ public:
   void Decoded(double interval,bool awaited,double source)
   {
     const double sample=awaited?std::clamp(interval,source*.25,source*3.0):source*.9;
-    pace=pace>0.0?pace+(sample-pace)*.03:source*1.05;
+    pace=pace>0.0?pace+(sample-pace)*.03:source*1.12;
   }
   // The compressed buffer holds seconds of film: this packet is displayed
   // long after the decision. Expect the reserve at that moment, from the
@@ -81,7 +83,7 @@ public:
     if(first<0.0)first=pts;
     const double gained=static_cast<double>(pending.size());
     const double queued=std::clamp((pts-newest)/source-gained,0.0,240.0);
-    const double loss=std::max(0.0,(pace>0.0?pace:source*1.05)-source);
+    const double loss=std::max(0.0,(pace>0.0?pace:source*1.12)-source);
     const double expected=ahead+gained*source-queued*loss;
     // Let the first pictures through. Never skip two neighbours, and space
     // the skips further apart unless pairs are about to expire.
