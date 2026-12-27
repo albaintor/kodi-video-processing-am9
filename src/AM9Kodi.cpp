@@ -5,6 +5,7 @@
  * pairs: this keeps the last pictures and the motion fields prepared between them.
  */
 #include "AM9Decoder.h"
+#include "AM9Priority.h"
 #include "AM9Repack.h"
 #include "VideoProcessingAPI.h"
 
@@ -227,6 +228,10 @@ public:
     output.prefetch = m_info.views == 2 ? 6 : m_async ? 2 : 0;
     kodi::Log(ADDON_LOG_INFO, "AM9 MEMC source=%.3f target=%.3f views=%u per-eye=%ux%u",
               source.fps, output.format.fps, m_info.views, m_info.width / m_info.views, m_info.height);
+    if (m_info.views != 2)
+      m_priority.Release();
+    else if (m_priority.Raise())
+      kodi::Log(ADDON_LOG_INFO, "3D: the decoder goes first in the memory");
 
     static std::atomic<uint64_t> streams{0};
     m_streamId = ++streams;
@@ -607,6 +612,7 @@ private:
   const KODI_VP_API* const m_engine{Engine()};
   KODI_VP_STREAM_INFO m_info{};
   AM9::Layout m_layout;
+  AM9::DecoderPriority m_priority;
   uint64_t m_streamId{0};
   bool m_async{false};
   bool m_originalFrames{false};

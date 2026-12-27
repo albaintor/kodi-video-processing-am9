@@ -80,3 +80,6 @@ fi
   -I"$include" "$extension/AM9Module.cpp" "$tests/borrowed.cpp" \
   -o "$build/borrowed" $VP_LIBS -ldl -pthread
 EGL_PLATFORM=surfaceless "$build/borrowed"
+
+"$CXX" -std=c++17 -O2 -Wall -Wextra -I"$extension" "$tests/priority.cpp" -o "$build/priority" -pthread
+"$build/priority"
